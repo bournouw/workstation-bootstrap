@@ -97,3 +97,228 @@ To get a live view of your Claude Code token usage in an iTerm2 split pane:
 ```bash
 uv tool install claude-monitor && claude-monitor --plan <pro|max5|max20>
 ```
+
+## Neovim cheat sheet
+
+### How to read this
+
+Your setup is stock LazyVim plus 8 extras, obsidian.nvim and claudecode.nvim, plus two custom keymaps (Alt-Left / Alt-Right to switch windows). Leader is **Space**, so `Space f f` means press Space, then f, then f.
+
+- Press **Space** and pause: which-key pops up and lists every next key.
+- **Space s k** searches all keymaps by name, so you never need to memorise the rare ones.
+- Keys are normal mode unless marked (V) for visual mode or (I) for insert mode.
+- Installed extras: yanky, dial, inc-rename, neo-tree, neoconf, test.core, dot, mini-hipatterns, ai.claudecode.
+
+### Finding things
+
+The three you will use most are `Space Space` (files), `Space /` (text) and `Space e` (file tree). Root Dir means the project root (git repo); cwd means Neovim's current directory.
+
+| Keys | Action |
+| --- | --- |
+| `Space Space` / `Space f f` | Find files (root dir) |
+| `Space f F` | Find files (cwd) |
+| `Space f g` | Find git-tracked files |
+| `Space f r` / `Space f R` | Recent files (all / cwd) |
+| `Space f c` | Find a Neovim config file |
+| `Space f n` | New file |
+| `Space f p` | Projects |
+| `Space /` / `Space s g` | Grep text (root dir) |
+| `Space s G` | Grep text (cwd) |
+| `Space s w` (also V) | Grep word under cursor or selection |
+| `Space s b` | Search lines in this buffer |
+| `Space s B` | Grep open buffers |
+| `Space s r` | Search and replace across files (grug-far) |
+| `Space s R` | Resume last picker |
+| `Space s h` / `Space s k` | Help pages / keymaps |
+| `Space s C` / `Space :` | Commands / command history |
+| `Space s m` / `Space s j` | Marks / jumps |
+| `Space s "` | Registers |
+| `Space s u` | Undo tree |
+| `Space e` / `Space E` | File tree, neo-tree (root dir / cwd) |
+| `Space g e` / `Space b e` | Tree of git changes / open buffers |
+| `s` | Flash: type 2 letters to jump anywhere on screen |
+| `S` | Flash treesitter: select a code block |
+
+Inside any picker: type to filter, `Ctrl-j`/`Ctrl-k` to move, `Enter` to open, `Esc` to close.
+
+### Windows, buffers and tabs
+
+A buffer is an open file; a window is a split showing one. Use `Shift-h`/`Shift-l` to flip between open files and `Ctrl-h/j/k/l` to move between splits; Alt-Left/Alt-Right also work from inside a terminal or the Claude panel.
+
+| Keys | Action |
+| --- | --- |
+| `Shift-h` / `Shift-l` | Previous / next buffer |
+| `Space ,` / `Space f b` | Pick from open buffers |
+| `Space b b` / `` Space `  `` | Switch to the last buffer |
+| `Space b d` | Close buffer |
+| `Space b o` | Close all other buffers |
+| `Space b p` / `Space b P` | Pin buffer / close unpinned |
+| `Space b l` / `Space b r` | Close buffers to the left / right |
+| `[B` / `]B` | Move buffer left / right in the tab bar |
+| `Space -` / `Space \|` | Split below / split right |
+| `Ctrl-h/j/k/l` | Move to the left/lower/upper/right window |
+| `Alt-Left` / `Alt-Right` (also in terminal) | Move to the left / right window, including out of a terminal or the Claude panel |
+| `Ctrl-arrows` | Resize window |
+| `Space w d` | Close window |
+| `Space w m` | Zoom window (toggle) |
+| `Ctrl-w Space` | Window mode: repeat window keys without the prefix |
+| `Space Tab Tab` | New tab |
+| `Space Tab ]` / `Space Tab [` | Next / previous tab |
+| `Space Tab d` / `Space Tab o` | Close tab / close other tabs |
+| `Space f t` / `Space f T` | Terminal (root dir / cwd) |
+| `Space .` / `Space S` | Scratch buffer / pick a scratch buffer |
+| `Ctrl-s` (any mode) | Save file |
+| `Space q q` | Quit all |
+
+### Code
+
+These work in any file with a language server; `Space c m` (Mason) installs servers and formatters. Completion pops up as you type: `Ctrl-y` or `Enter` accepts, `Ctrl-n`/`Ctrl-p` moves, `Ctrl-Space` opens it by hand.
+
+| Keys | Action |
+| --- | --- |
+| `gd` / `gr` | Go to definition / list references |
+| `gI` / `gy` / `gD` | Go to implementation / type definition / declaration |
+| `K` | Hover docs |
+| `gai` / `gao` | Incoming / outgoing calls |
+| `Space c a` / `Space c A` | Code action / source action |
+| `Space c r` | Rename symbol, with live preview (inc-rename) |
+| `Space c R` | Rename file |
+| `Space c f` (also V) | Format file or selection |
+| `Space c d` | Show diagnostics for this line |
+| `]d` / `[d` | Next / previous diagnostic |
+| `Space x x` / `Space x X` | All diagnostics / this buffer's, in Trouble |
+| `Space s d` / `Space s D` | Diagnostics picker (all / buffer) |
+| `Space s s` / `Space s S` | Symbols in file / workspace |
+| `Space c s` | Symbols outline (Trouble) |
+| `]t` / `[t` | Next / previous TODO comment |
+| `Space s t` / `Space x t` | Find TODOs (picker / Trouble) |
+| `]q` / `[q` | Next / previous quickfix or Trouble item |
+| `Ctrl-Space` | Grow selection by syntax node (press again to grow) |
+| `Space c m` / `Space c l` | Mason / LSP info |
+
+### Git
+
+`Space g g` opens lazygit, but the `lazygit` program is not installed yet (`brew install lazygit`). The GitHub pickers use your logged-in `gh` CLI.
+
+| Keys | Action |
+| --- | --- |
+| `Space g g` / `Space g G` | Lazygit (repo root / cwd) |
+| `Space g s` | Git status |
+| `Space g d` / `Space g D` | Diff hunks / diff against origin |
+| `Space g l` / `Space g L` | Git log (repo / cwd) |
+| `Space g f` | History of this file |
+| `Space g b` | Blame this line (log) |
+| `Space g S` | Stashes |
+| `Space g B` (also V) | Open file or selection on GitHub |
+| `Space g Y` (also V) | Copy GitHub link to file or selection |
+| `Space g p` / `Space g P` | GitHub PRs (open / all) |
+| `Space g i` / `Space g I` | GitHub issues (open / all) |
+| `]h` / `[h` | Next / previous changed hunk |
+| `Space g h s` / `Space g h r` (also V) | Stage / reset hunk |
+| `Space g h S` / `Space g h R` | Stage / reset whole buffer |
+| `Space g h u` | Undo stage hunk |
+| `Space g h p` | Preview hunk inline |
+| `Space g h b` / `Space g h B` | Blame line (full) / blame buffer |
+| `Space g h d` | Diff this file |
+| `Space u G` | Toggle git signs in the gutter |
+
+### Editing helpers
+
+Yanky keeps a history of everything you copy; dial makes `Ctrl-a`/`Ctrl-x` smart about dates, booleans and more. Brackets and quotes auto-close as you type (mini.pairs).
+
+| Keys | Action |
+| --- | --- |
+| `Space p` | Open yank (copy) history |
+| `[y` / `]y` | Right after a paste: cycle to older / newer yanks |
+| `>p` / `<p` | Paste and indent right / left |
+| `=p` | Paste and re-indent to fit |
+| `Ctrl-a` / `Ctrl-x` (also V) | Increment / decrement: numbers, dates, true/false, and/or |
+| `g Ctrl-a` (V) | Increment a column as a sequence: 1, 2, 3 |
+| `gcc` | Comment / uncomment line |
+| `gc` + motion (also V) | Comment a range, e.g. `gcip` for a paragraph |
+| `gco` / `gcO` | Add a comment below / above |
+| `Alt-j` / `Alt-k` (also V, I) | Move line or selection down / up |
+| `]Space` / `[Space` | Add a blank line below / above |
+| `s` + 2 letters | Flash jump |
+| `R` (V) | Treesitter search |
+| `Space s r` | Find and replace across the project |
+
+Text objects from mini.ai work after `d`, `c`, `y` or `v`: `af`/`if` function, `ac`/`ic` class, `aa`/`ia` argument, `aq`/`iq` quotes, `ab`/`ib` brackets.
+
+### Notes (Obsidian)
+
+Your vault is `~/notes`; the `Space o` keys work from anywhere, even the dashboard. Inside a note, `Enter` is a smart action: it follows a link, opens a tag, or toggles a checkbox.
+
+| Keys | Action |
+| --- | --- |
+| `Space o o` | Open a note by name |
+| `Space o s` | Search text in all notes |
+| `Space o n` | New note |
+| `Space o d` / `Space o y` | Today's / yesterday's daily note |
+| `Space o t` | Search tags |
+| `Space o b` / `Space o l` | Backlinks / links in this note |
+| `Space o T` | Insert a template |
+| `Space o p` | Paste image from clipboard |
+| `Space o O` | Open this note in the Obsidian app |
+| `Enter` (in a note) | Follow link, or cycle checkbox `[ ]` → `[~]` → `[!]` → `[>]` → `[x]` |
+| `]o` / `[o` | Next / previous link |
+| `[[` (I) | Start a wikilink; suggestions appear as you type |
+
+- Turn lines into checkboxes: select them with `V`, then `:s/^/- [ ] /`.
+- Save under a name: `:w name.md`, or `:w daily/name.md` for a subfolder.
+
+### Claude Code
+
+`Space a c` opens Claude in a side panel that sees your open file and selection. Each panel is a fresh Claude Code session started in Neovim's current directory.
+
+| Keys | Action |
+| --- | --- |
+| `Space a c` | Open / close the Claude panel |
+| `Space a f` | Jump to the Claude panel |
+| `Space a s` (V) | Send the selection to Claude |
+| `Space a s` (in neo-tree) | Add the file under the cursor |
+| `Space a b` | Add the current file |
+| `Space a r` / `Space a C` | Resume a past session / continue the last one |
+| `Space a a` / `Space a d` | Accept / reject Claude's proposed change |
+
+### Tests, toggles and sessions
+
+Tests run through neotest, but each language needs its adapter added first. Every `Space u` key toggles a setting on or off.
+
+| Keys | Action |
+| --- | --- |
+| `Space t r` | Run nearest test |
+| `Space t t` / `Space t T` | Run this file / all test files |
+| `Space t l` | Run last test |
+| `Space t s` / `Space t o` | Summary panel / show output |
+| `Space t w` / `Space t S` | Watch file / stop |
+| `Space u w` / `Space u s` | Wrap / spelling |
+| `Space u l` / `Space u L` | Line numbers / relative numbers |
+| `Space u f` / `Space u F` | Format on save (global / buffer) |
+| `Space u d` / `Space u h` | Diagnostics / inlay hints |
+| `Space u c` | Conceal (hides Markdown syntax) |
+| `Space u z` / `Space u D` | Zen mode / dim inactive code |
+| `Space u b` / `Space u C` | Light-dark background / pick colorscheme |
+| `Space u n` / `Space n` | Dismiss / show notifications |
+| `Space q s` / `Space q l` | Restore session for this dir / last session |
+| `Space q S` / `Space q d` | Pick a session / don't save this one |
+| `Space l` | Lazy plugin manager |
+| `Space s p` | Search plugin specs |
+
+### Commands and terminal shortcuts
+
+These are typed after `:` in normal mode, or at the shell prompt.
+
+| Command | Action |
+| --- | --- |
+| `:w name.md` | Save as a new file |
+| `:sav name.md` | Save as, and keep editing the new file |
+| `:%s/old/new/g` | Replace everywhere in the file |
+| `:%s/^\ze./- [ ] /` | Checkbox on every non-blank line |
+| `:e path` | Open a file |
+| `:LazyExtras` | Turn LazyVim extras on or off |
+| `:checkhealth` | Diagnose plugin problems |
+| `notes` (shell) | Open Neovim in `~/notes` |
+| `notes file.md` (shell) | Open a note directly |
+| `k9s` / `k9s --readonly` (shell) | Kubernetes dashboard; `?` lists its keys |
+| `AWS_PROFILE=se_devops k9s` (shell) | k9s against the platform-engineering cluster |
