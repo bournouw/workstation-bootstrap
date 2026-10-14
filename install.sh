@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Bootstrap iTerm2 + Neovim (LazyVim) + zsh on a new Mac.
+# Safe to re-run: existing files are backed up to <file>.bak.<timestamp> before being replaced by symlinks.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STAMP="$(date +%Y%m%d%H%M%S)"
+
+info() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m!!\033[0m %s\n' "$*"; }
+
+# Symlink $1 (in repo) to $2, backing up whatever is already at $2.
+link() {
+  local src="$1" dst="$2"
+  if [ -L "$dst" ] && [ "$(readlink "$dst")" = "$src" ]; then
+    info "already linked: $dst"
+    return
+  fi
+  if [ -e "$dst" ] || [ -L "$dst" ]; then
+    warn "backing up $dst -> $dst.bak.$STAMP"
+    mv "$dst" "$dst.bak.$STAMP"
+  fi
+  mkdir -p "$(dirname "$dst")"
+  ln -s "$src" "$dst"
+  info "linked $dst -> $src"
+}
+
+[ "$(uname)" = "Darwin" ] || { echo "This script is for macOS only."; exit 1; }
+
+# 1. Homebrew
+if ! command -v brew >/dev/null 2>&1; then
+  info "Installing Homebrew"
+  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+  eval "$(/opt/homebrew/bin/brew shellenv)"
+fi
+
+# 2. Packages
+info "Installing Brewfile packages"
+brew bundle --file="$REPO/Brewfile"
+
+# 3. Oh My Zsh (keep our .zshrc; we symlink it below)
+if [ ! -d "$HOME/.oh-my-zsh" ]; then
+  info "Installing Oh My Zsh"
+  RUNZSH=no CHSH=no KEEP_ZSHRC=yes \
+    sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended
+fi
+
+# 4. MesloLGS NF font (used by the iTerm2 profile)
+FONT_URL="https://github.com/romkatv/powerlevel10k-media/raw/master"
+for f in "MesloLGS NF Regular.ttf" "MesloLGS NF Bold.ttf" "MesloLGS NF Italic.ttf" "MesloLGS NF Bold Italic.ttf"; do
+  if [ ! -f "$HOME/Library/Fonts/$f" ]; then
+    info "Downloading font: $f"
+    curl -fsSL -o "$HOME/Library/Fonts/$f" "$FONT_URL/${f// /%20}"
+  fi
+done
+
+# 5. Dotfiles
+link "$REPO/nvim" "$HOME/.config/nvim"
+link "$REPO/zsh/.zshrc" "$HOME/.zshrc"
+link "$REPO/zsh/.zprofile" "$HOME/.zprofile"
+
+# 6. iTerm2: load preferences from this repo
+if pgrep -xq iTerm2; then
+  warn "iTerm2 is running. Quit it (Cmd+Q) and re-run this script to apply iTerm2 preferences,"
+  warn "or set them manually: Settings > General > Settings > 'Load settings from a custom folder'."
+else
+  info "Pointing iTerm2 at $REPO/iterm2"
+  defaults write com.googlecode.iterm2 PrefsCustomFolder -string "$REPO/iterm2"
+  defaults write com.googlecode.iterm2 LoadPrefsFromCustomFolder -bool true
+fi
+
+# 7. Obsidian vault folders expected by nvim/lua/plugins/obsidian.lua
+mkdir -p "$HOME/notes/daily" "$HOME/notes/templates" "$HOME/notes/attachments"
+
+info "Done. Next steps:"
+cat <<'EOF'
+  - Open iTerm2 and confirm the Default profile uses "MesloLGS NF".
+  - Run `nvim` once; lazy.nvim installs plugins pinned in lazy-lock.json. Then run :checkhealth.
+  - Optional: install Claude Code for claudecode.nvim (see README).
+EOF
