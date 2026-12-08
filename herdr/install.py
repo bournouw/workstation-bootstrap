@@ -72,11 +72,22 @@ def same_tree(a, b):
     return b.is_dir() and files(a) == files(b)
 
 
+def with_retry(fn, attempts=5, delay=0.15):
+    """Retry brief Windows file-lock PermissionErrors while Herdr is reading assets live."""
+    for i in range(attempts):
+        try:
+            return fn()
+        except PermissionError:
+            if i == attempts - 1:
+                raise
+            time.sleep(delay)
+
+
 def backup(dst):
     target = BACKUPS / dst.relative_to(HOME)
     target.parent.mkdir(parents=True, exist_ok=True)
     warn(f"backing up {dst} -> {target}")
-    shutil.move(str(dst), str(target))
+    with_retry(lambda: shutil.move(str(dst), str(target)))
 
 
 def put_file(src, dst):
@@ -88,7 +99,7 @@ def put_file(src, dst):
     dst.parent.mkdir(parents=True, exist_ok=True)
     stage = dst.with_name(f".install-{dst.name}")
     shutil.copy2(src, stage)
-    os.replace(stage, dst)  # Herdr reads files live: give it the whole file at once
+    with_retry(lambda: os.replace(stage, dst))  # Herdr reads files live: give it the whole file at once
     info(f"installed {dst}")
 
 
@@ -102,11 +113,21 @@ def put_mod(src, dst):
     stage = dst.parent / f".install-{dst.name}"
     shutil.rmtree(stage, ignore_errors=True)
     shutil.copytree(src, stage, ignore=ignore)
-    stage.rename(dst)
+    with_retry(lambda: stage.rename(dst))
     info(f"installed {dst}")
 
 
+MANAGED_FILE = HOME / ".bootstrap-managed.json"
+
+
 def install_config():
+    prev = {}
+    if MANAGED_FILE.is_file():
+        try:
+            prev = json.loads(MANAGED_FILE.read_text(encoding="utf-8-sig") or "{}")
+        except Exception:
+            prev = {}
+
     for name in ("settings.json", "AGENTS.local.md"):
         if (REPO / name).is_file():
             put_file(REPO / name, HOME / name)
@@ -115,13 +136,43 @@ def install_config():
         put_file(keys, HOME / "keys.json")
     else:
         info(f"no keys.{PLATFORM}.json in the repo: keeping Herdr's keys (run herdr/save.py to capture yours)")
-    for f in sorted((REPO / "layouts").glob("*")):
-        if f.is_file():
-            put_file(f, HOME / "layouts" / f.name)
+
+    cur_layouts = sorted(f.name for f in (REPO / "layouts").glob("*") if f.is_file())
+    for name in cur_layouts:
+        put_file(REPO / "layouts" / name, HOME / "layouts" / name)
+    for stale in sorted(set(prev.get("layouts", [])) - set(cur_layouts)):
+        dst = HOME / "layouts" / stale
+        if dst.exists():
+            backup(dst)
+            info(f"removed retired layout: {stale}")
+
     (HOME / "mods").mkdir(exist_ok=True)
-    for d in sorted((REPO / "mods").iterdir()):
-        if d.is_dir():
-            put_mod(d, HOME / "mods" / d.name)
+    cur_mods = sorted(d.name for d in (REPO / "mods").iterdir() if d.is_dir())
+    for name in cur_mods:
+        put_mod(REPO / "mods" / name, HOME / "mods" / name)
+    for stale in sorted(set(prev.get("mods", [])) - set(cur_mods)):
+        dst = HOME / "mods" / stale
+        if dst.exists():
+            backup(dst)
+            info(f"removed retired mod: {stale}")
+
+    stage = MANAGED_FILE.with_name(".install-bootstrap-managed.json")
+    stage.write_text(
+        json.dumps({"layouts": cur_layouts, "mods": cur_mods}, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    with_retry(lambda: os.replace(stage, MANAGED_FILE))
+
+
+def prune_backups(keep=10):
+    """Keep the newest timestamped backup folders; leave manually named folders alone."""
+    root = HOME.parent / "herdr-app-backups"
+    if not root.is_dir():
+        return
+    stamped = sorted(d for d in root.iterdir() if d.is_dir() and len(d.name) == 14 and d.name.isdigit())
+    for old in stamped[:-keep] if len(stamped) > keep else []:
+        shutil.rmtree(old, ignore_errors=True)
 
 
 def install_claude_statusline():
@@ -300,6 +351,7 @@ def main():
     fix_powertools_layout()
     fix_usage_keybinding()
     check_own_mods()
+    prune_backups()
     if args.switch_layout and shutil.which("herdr-app"):
         subprocess.run(["herdr-app", "do", "layout.switch", "--name", args.switch_layout], check=False)
         info(f"switched layout to {args.switch_layout}")

@@ -40,24 +40,26 @@ On **Windows** (Herdr + Tailscale, plus optional Neovim with `-WithNvim`), from 
 git clone <your-remote>/workstation-bootstrap.git $HOME\Documents\workstation-bootstrap
 cd $HOME\Documents\workstation-bootstrap
 powershell -ExecutionPolicy Bypass -File .\install.ps1
-# Optional flags: -SkipTailscale, -WithNvim
+# Optional flags: -SkipTailscale, -WithNvim, -NoPull, -NoUpgrade
 # Verify setup:
 py -3 doctor.py
 ```
 
-`install.sh` is safe to run more than once. If a file it would replace already exists (for example `~/.zshrc`), the script moves it to `<file>.bak.<timestamp>` first.
+`install.sh` and `install.ps1` are safe to re-run at any time to update an already-bootstrapped machine: when the repo is clean they `git pull --ff-only` and re-exec themselves if a new version landed, install any newly added tools/layouts/mods, upgrade existing packages (unless `--no-upgrade` / `-NoUpgrade`), sync Neovim plugins to `lazy-lock.json`, retire any removed managed Herdr layouts/mods, prune old backups (keeping the latest 10), and run `doctor.py`. If a file they would replace already exists (for example `~/.zshrc`), it is moved to `<file>.bak.<timestamp>` first.
 
 ## What `install.sh` does
 
+0. Pulls the latest `workstation-bootstrap` commits if the repo is clean (`--no-pull` to skip) and re-execs itself if updated.
 1. Installs **Homebrew** if it's missing.
-2. Installs everything in the `Brewfile`: `brew bundle`.
+2. Runs `brew update` and `brew bundle` to install new additions and upgrade existing `Brewfile` packages (`--no-upgrade` to skip upgrades).
 3. Installs **Oh My Zsh** without overwriting `.zshrc`.
 4. Downloads the **MesloLGS NF** font to `~/Library/Fonts` (from [romkatv/powerlevel10k-media](https://github.com/romkatv/powerlevel10k-media)).
-5. Creates the symlinks for `~/.config/nvim`, `~/.zshrc`, and `~/.zprofile`.
-6. Sets iTerm2 to **load its settings from `iterm2/`** in this repo.
+5. Creates the symlinks for `~/.config/nvim`, `~/.zshrc`, and `~/.zprofile`, and syncs Neovim plugins to `lazy-lock.json` on re-runs.
+6. Sets iTerm2 to **load its settings from `iterm2/`** in this repo (skips quietly if already configured).
 7. Creates the `~/notes` vault folders (`daily/`, `templates/`, `attachments/`) that obsidian.nvim expects.
-8. Installs **Herdr** if it's missing, then runs `herdr/install.py` to install its config and Herdr Power Tools (see [Herdr](#herdr)).
-9. Optionally installs **Tailscale** (`tailscale-app` cask) — prompts interactively (defaults to No), or pass `--tailscale` / `--no-tailscale`.
+8. Installs **Herdr** if it's missing (auto-starting it on first install), then runs `herdr/install.py` to install/update its config, custom mods, and Herdr Power Tools (see [Herdr](#herdr)).
+9. Optionally installs **Tailscale** (`tailscale-app` cask) — prompts interactively (defaults to No), or pass `--tailscale` / `--no-tailscale`; upgrades it on re-runs if installed via Homebrew.
+10. Runs `doctor.py` to verify the machine's setup.
 
 ## Manual steps
 
