@@ -87,7 +87,10 @@ export default class AgentFlow extends View {
       const busyKids = all.filter((x) => x.parent === n.address && x.state === "live" && (x.status === "working" || x.status === "blocked")).length;
       n.kids = busyKids;
       n.state = n.status === "blocked" ? "blocked" : busyKids > 0 ? "waiting" : n.status;
-      n.active = n.state === "working" || n.state === "waiting" || n.status === "working";
+      n.aura = (n.state === "blocked" || n.state === "done") ? "blood"
+        : (n.state === "working" || n.state === "waiting" || n.status === "working") ? "mana"
+        : null;
+      n.active = Boolean(n.aura);
     }
     // The feed covers every space; keep the sends between the nodes in scope.
     const here = new Set(list.map((n) => n.address));
@@ -286,7 +289,7 @@ export default class AgentFlow extends View {
               .when(g.wide && Boolean(s.last), (e) => e.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`▸ ${s.last}`))))))
           )
         // Over the whole box (not inside its border, which would clip the right and bottom edges).
-        .when(n.active, (el) => el.child(activeEdge(box.w, box.h, this.tick)));
+        .when(Boolean(n.aura), (el) => el.child(activeEdge(box.w, box.h, this.tick, n.aura)));
     };
 
     // A fired route: 3px sand over the idle line, with the arrowhead, from the moment of the send; it stays

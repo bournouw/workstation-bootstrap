@@ -51,7 +51,7 @@ export function avatarOf(address) {
   return BY_NAME[pending[address].sprite];
 }
 
-// Active agents animate; idle/done agents freeze on frame 0 and dim.
+// Active agents animate their sprite; done stays full brightness inside the crimson aura; idle dims.
 export const animated = (status) => status === "blocked" || status === "working" || status === "waiting";
 
 const frameOf = (status, tick, count) => {
@@ -67,5 +67,5 @@ export function avatar(address, px = 3, status = "idle", tick = 0) {
   const frame = frameOf(status, tick, spec.frames);
   const size = px <= 2 ? 22 : px * 9;
   const el = image(`mods/agent-metrics/sprites/frames/${spec.name}/${frame}.png`).flex_none().w(size).h(size);
-  return animated(status) ? el : el.opacity(0.55);
+  return status === "idle" ? el.opacity(0.55) : el;
 }

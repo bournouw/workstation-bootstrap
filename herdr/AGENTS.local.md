@@ -59,5 +59,6 @@
   PNG frames live in `mods/agent-metrics/sprites/frames/<name>/<idx>.png` (shared by all 3 mods).
 - To add, swap, or remove sprites: drop `.gif` files in `sprites/gifs/` and run
   `uv run --with pillow python herdr/mods/agent-metrics/sprites/build.py`.
-- Working agents use a rising SotN MP-refill blue aura (`manaAura` / `manaSparks` in
-  `agent-metrics`, `agents-metrics`, and `agent-flow`) in place of the rotating rainbow border.
+- Working agents use a rising SotN MP-refill blue aura (`agentAura` / `auraSparks` in
+  `agent-metrics`, `agents-metrics`, and `agent-flow`); completed (`done`) or input-blocked
+  (`blocked`) agents switch to a crimson SotN Dark Metamorphosis aura.

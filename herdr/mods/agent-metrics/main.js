@@ -25,37 +25,55 @@ const COLLECT_MS = 120000;
 const STUCK_MS = COLLECT_MS + 15000; // a collector run older than this is treated as hung
 const scriptPath = () => wslPath(appHome()) + "/mods/agent-metrics/collect.py";
 
-// Castlevania: SotN MP-refill blue aura for a working agent's card: electric sapphire/cyan waves
-// rising upward along the sides, shimmering across the crest, with a soft pulsing blue aura glow
-// and rising pixel sparks. Overlay only: no size change, takes no clicks.
-const MANA = ["#0e2466", "#1842b0", "#286cf0", "#46a6ff", "#84e2ff", "#dcfbff", "#84e2ff", "#46a6ff", "#286cf0", "#1842b0"];
+// Castlevania: SotN auras for agent cards:
+//   - "mana":  MP-refill blue aura (working / waiting on sub-agents)
+//   - "blood": Dark Metamorphosis crimson aura (completed task / needs your input)
+// Overlay only: no size change, takes no clicks.
+const AURA = {
+  mana: {
+    ramp: ["#0e2466", "#1842b0", "#286cf0", "#46a6ff", "#84e2ff", "#dcfbff", "#84e2ff", "#46a6ff", "#286cf0", "#1842b0"],
+    wash: "#2474ff1c",
+    rim: "#68d4ff44",
+    period: 1100,
+    sparks: ["#84e2ff", "#dcfbff", "#46a6ff"],
+  },
+  blood: {
+    ramp: ["#300409", "#5e0913", "#9c101d", "#d91c2c", "#ff4757", "#ffc2c8", "#ff4757", "#d91c2c", "#9c101d", "#5e0913"],
+    wash: "#c8142424",
+    rim: "#ff546455",
+    period: 850,
+    sparks: ["#ff4757", "#ffc2c8", "#d91c2c"],
+  },
+};
 const FX = 14, FY = 6, EDGE = 3;
-// Rising pixel sparks inside the avatar column (x%, start phase, width, height, color).
+// Rising pixel sparks inside the avatar column (x%, start phase, width, height, color index).
 const SPARKS = [
-  [12, 0, 2, 4, "#84e2ff"], [34, 3, 2, 5, "#dcfbff"], [58, 1, 2, 4, "#46a6ff"],
-  [78, 4, 2, 5, "#84e2ff"], [22, 6, 2, 3, "#46a6ff"], [68, 7, 2, 4, "#dcfbff"],
+  [12, 0, 2, 4, 0], [34, 3, 2, 5, 1], [58, 1, 2, 4, 2],
+  [78, 4, 2, 5, 0], [22, 6, 2, 3, 2], [68, 7, 2, 4, 1],
 ];
-function manaAura(tick) {
-  const n = MANA.length;
-  const at = (p) => MANA[((p % n) + n) % n];
+function agentAura(tick, kind = "mana") {
+  const pal = AURA[kind] ?? AURA.mana;
+  const n = pal.ramp.length;
+  const at = (p) => pal.ramp[((p % n) + n) % n];
   const hsegs = (count, pos) => Array.from({ length: count }, (_, i) => div().flex_1().h_full().bg(at(pos(i))));
   const vsegs = (count, pos) => Array.from({ length: count }, (_, i) => div().flex_1().w_full().bg(at(pos(i))));
   const mid = Math.floor(FX / 2);
   // Both left and right edges rise upward (bottom -> top); top shimmers bright as energy crests.
   return div().absolute().inset_0().overflow_hidden()
-    .child(div().absolute().inset_0().bg("#2474ff1c").loop("opacity", { from: 0.35, to: 1, period: 1100 }))
-    .child(div().absolute().inset(EDGE).border(1).border_color("#68d4ff44"))
+    .child(div().absolute().inset_0().bg(pal.wash).loop("opacity", { from: 0.35, to: 1, period: pal.period }))
+    .child(div().absolute().inset(EDGE).border(1).border_color(pal.rim))
     .child(v_flex().absolute().inset_0().child(h_flex().w_full().h(EDGE).children(hsegs(FX, (i) => Math.abs(i - mid) + 4 - tick))))
     .child(h_flex().absolute().inset_0().justify_end().child(v_flex().h_full().w(EDGE).children(vsegs(FY, (i) => i + tick))))
     .child(v_flex().absolute().inset_0().justify_end().child(h_flex().w_full().h(EDGE).children(hsegs(FX, (i) => Math.abs(i - mid) - tick))))
     .child(h_flex().absolute().inset_0().child(v_flex().h_full().w(EDGE).children(vsegs(FY, (i) => i + tick))));
 }
-function manaSparks(tick) {
-  return div().absolute().inset_0().overflow_hidden().children(SPARKS.map(([x, phase, w, h, color]) => {
+function auraSparks(tick, kind = "mana") {
+  const colors = (AURA[kind] ?? AURA.mana).sparks;
+  return div().absolute().inset_0().overflow_hidden().children(SPARKS.map(([x, phase, w, h, ci]) => {
     const step = (tick + phase) % 8;
     const topPct = 86 - step * 11;
     const op = step === 0 || step === 7 ? 0.25 : step === 3 || step === 4 ? 0.95 : 0.65;
-    return div().absolute().left(`${x}%`).top(`${topPct}%`).w(w).h(h).bg(color).opacity(op);
+    return div().absolute().left(`${x}%`).top(`${topPct}%`).w(w).h(h).bg(colors[ci]).opacity(op);
   }));
 }
 
@@ -373,7 +391,7 @@ export default class AgentMetrics extends View {
     }
     const accounts = [...tally.values()].sort((x, y) => y.n - x.n);
     const mainAcct = accounts[0]?.name;
-    this.anim = rows.some((r) => animated(r.state));
+    this.anim = rows.some((r) => animated(r.state) || r.state === "done");
     const totalUsd = rows.reduce((x, r) => x + r.usd, 0), totalEst = rows.some((r) => r.est);
     const totalTok = rows.reduce((x, r) => x + (r.u ? r.u.in + r.u.out + r.u.cache_write : 0), 0);
     // Space-wide cache hit (same formula as a card) and the fullest context among its agents.
@@ -467,12 +485,14 @@ export default class AgentMetrics extends View {
       const left = turnsLeft(s);
       const cache = s ? Math.round((r.u.cache_read / Math.max(1, r.u.in + r.u.cache_read + r.u.cache_write)) * 100) : 0;
       const active = r.state === "working" || r.state === "blocked" || r.state === "waiting";
-      // Processing: working itself, or a parent whose sub-agents are working (shown as WAITING).
+      // Aura: Dark Metamorphosis crimson when waiting for input (blocked) or completed (done);
+      // MP-refill blue while working or waiting on sub-agents.
       const working = r.state === "working" || r.state === "waiting" || r.a.status === "working";
+      const aura = (r.state === "blocked" || r.state === "done") ? "blood" : working ? "mana" : null;
       return h_flex().id(`m-${r.a.address}`).w_full().ml(r.a.depth * 12).relative()
-        .border(2).border_color(working ? "#00000000" : hot ? c : t.border).bg(hot ? c + "26" : t.surface)
+        .border(2).border_color(aura ? "#00000000" : t.border).bg(hot ? c + "26" : t.surface)
         .child(v_flex().flex_none().self_stretch().w(r.a.depth > 0 ? 46 : 60).pl(2).items_center().pb(4).bg(t.chrome).border_r(2).border_color(hot ? c : t.border).relative()
-          .when(working, (el) => el.child(manaSparks(this.tick)))
+          .when(Boolean(aura), (el) => el.child(auraSparks(this.tick, aura)))
           .child(div().flex_1().flex().items_center().justify_center()
             .child(avatar(r.a.address, r.a.depth > 0 ? 4 : 5, r.state, this.tick)))
           // which agent this is: CLAUDE or CODEX, small and dim, just above the terminal code;
@@ -536,7 +556,7 @@ export default class AgentMetrics extends View {
                   .child(`@${(acctName(s?.account) ?? "?").split("@").pop().split(".")[0].toUpperCase()}`))))
             .child(compactBtn(r)).child(clearBtn(r))))
         // Last child: drawn over the avatar column and the content, so all four edges show.
-        .when(working, (el) => el.child(manaAura(this.tick)));
+        .when(Boolean(aura), (el) => el.child(agentAura(this.tick, aura)));
     };
 
     // Headline, and what each hover card lists (nothing until the first read: no empty cards).

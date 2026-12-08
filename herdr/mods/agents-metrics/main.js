@@ -6,20 +6,35 @@ import { v_flex, h_flex } from "gpui-base";
 import { avatar, animated } from "./avatar.js";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
 
-// Castlevania: SotN MP-refill blue aura for a working agent's sidebar row: shimmering electric
-// sapphire/cyan aura rising upward around the row with a subtle pulsing mana glow.
+// Castlevania: SotN auras for sidebar agent rows:
+//   - "mana":  MP-refill blue aura (working)
+//   - "blood": Dark Metamorphosis crimson aura (completed task / needs your input)
 // Overlay only: never changes the row's size and takes no clicks of its own.
-const MANA = ["#0e2466", "#1842b0", "#286cf0", "#46a6ff", "#84e2ff", "#dcfbff", "#84e2ff", "#46a6ff", "#286cf0", "#1842b0"];
+const AURA = {
+  mana: {
+    ramp: ["#0e2466", "#1842b0", "#286cf0", "#46a6ff", "#84e2ff", "#dcfbff", "#84e2ff", "#46a6ff", "#286cf0", "#1842b0"],
+    wash: "#2474ff22",
+    rim: "#68d4ff40",
+    period: 1100,
+  },
+  blood: {
+    ramp: ["#300409", "#5e0913", "#9c101d", "#d91c2c", "#ff4757", "#ffc2c8", "#ff4757", "#d91c2c", "#9c101d", "#5e0913"],
+    wash: "#c8142428",
+    rim: "#ff546450",
+    period: 850,
+  },
+};
 const FX = 10, FY = 3, EDGE = 2;
-function manaAura(tick) {
-  const n = MANA.length;
-  const at = (p) => MANA[((p % n) + n) % n];
+function agentAura(tick, kind = "mana") {
+  const pal = AURA[kind] ?? AURA.mana;
+  const n = pal.ramp.length;
+  const at = (p) => pal.ramp[((p % n) + n) % n];
   const hrun = (count, pos) => Array.from({ length: count }, (_, i) => div().flex_1().h_full().bg(at(pos(i))));
   const vrun = (count, pos) => Array.from({ length: count }, (_, i) => div().flex_1().w_full().bg(at(pos(i))));
   const mid = Math.floor(FX / 2);
   return div().absolute().inset_0().rounded(8).overflow_hidden()
-    .child(div().absolute().inset_0().bg("#2474ff22").loop("opacity", { from: 0.35, to: 1, period: 1100 }))
-    .child(div().absolute().inset(EDGE).rounded(6).border(1).border_color("#68d4ff40"))
+    .child(div().absolute().inset_0().bg(pal.wash).loop("opacity", { from: 0.35, to: 1, period: pal.period }))
+    .child(div().absolute().inset(EDGE).rounded(6).border(1).border_color(pal.rim))
     .child(v_flex().absolute().inset_0().child(h_flex().w_full().h(EDGE).children(hrun(FX, (i) => Math.abs(i - mid) + 4 - tick))))
     .child(h_flex().absolute().inset_0().justify_end().child(v_flex().h_full().w(EDGE).children(vrun(FY, (i) => i + tick))))
     .child(v_flex().absolute().inset_0().justify_end().child(h_flex().w_full().h(EDGE).children(hrun(FX, (i) => Math.abs(i - mid) - tick))))
@@ -250,7 +265,8 @@ export default class Agents extends View {
     // under its parent, not again as a top-level row.
     const nested = new Set(list.flatMap((a) => this.tree(all, a.address).map((s) => s.t.address)));
     list = list.filter((a) => !nested.has(a.address));
-    this.anim = all.some((x) => x.state === "live" && animated(x.status));
+    this.anim = everyone.some((a) => animated(a.status) || a.status === "done")
+      || all.some((x) => x.state === "live" && (animated(x.status) || x.status === "done"));
     this.migratePins(all);
     const shown = focused()?.agent;
     const now = Date.now();
@@ -360,6 +376,7 @@ export default class Agents extends View {
       // Without a space header above (priority, pinned) the row names its space.
       const full = byPriority || isPinned;
       const name = full ? a.space_name || label(a) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
+      const aura = (a.status === "blocked" || a.status === "done") ? "blood" : a.status === "working" ? "mana" : null;
       return h_flex()
         .id(`ag-${a.address}`)
         .px(8)
@@ -370,7 +387,7 @@ export default class Agents extends View {
         .items_center()
         .gap(9)
         .when(a.focused, (el) => el.bg(t.selected))
-        .when(a.status === "working", (el) => el.child(manaAura(this.tick)))
+        .when(Boolean(aura), (el) => el.child(agentAura(this.tick, aura)))
         .cursor_pointer()
         .hover((s) => s.bg(t.hover))
         .on_hover((on, cx) => {
