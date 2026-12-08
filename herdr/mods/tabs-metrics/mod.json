@@ -1,6 +1,13 @@
 {
   "place": "none",
   "title": "Tabs",
+  "palette": [
+    { "title": "Toggle Git panel", "command": "tabs-metrics.toggle-git", "group": "Panels" },
+    { "title": "Toggle Metrics panel", "command": "tabs-metrics.toggle-metrics", "group": "Panels" },
+    { "title": "Toggle Flow panel", "command": "tabs-metrics.toggle-flow", "group": "Panels" },
+    { "title": "Toggle Files panel", "command": "tabs-metrics.toggle-files", "group": "Panels" },
+    { "title": "Toggle File Editor", "command": "tabs-metrics.toggle-editor", "group": "Panels" }
+  ],
   "cloned_from": {
     "name": "tabs",
     "version": "0.1.12"

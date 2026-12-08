@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, agents, run, openOverlay, theme, window, shared, layout, settings } from "herdr";
+import { appHome, checking, focused, nextCommand, notify, readTextFile, spaces, panes, agents, run, openOverlay, theme, window, shared, layout, settings } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -12,11 +12,46 @@ function find(node, id) {
 }
 
 export default class Tabs extends View {
-  init() {
+  init(_props, cx) {
     this.pressed = null;
     this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
     // The last choice made in any space: a space that never had one starts with it instead of closed.
     this.last = JSON.parse(localStorage.getItem("panel-last") ?? "null");
+    if (!checking()) cx.spawn(async () => {
+      this.hasEditor = await readTextFile(`${appHome()}/mods/file-editor/mod.json`).then(text => text != null, () => false);
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "toggle-git") this.togglePanel("changes");
+        else if (command === "toggle-files") this.togglePanel("files");
+        else if (command === "toggle-metrics") this.togglePanel("metrics");
+        else if (command === "toggle-flow") this.togglePanel("flow");
+        else if (command === "toggle-search") this.togglePanel("search");
+        else if (this.hasEditor && (command === "toggle-editor" || command === "open-editor")) this.editorAction(focused()?.tab, command);
+      }
+    });
+  }
+
+  editorAction(tab, command) {
+    const here = panes().filter(p => p.tab === tab);
+    const editor = here.find(p => p.mod === "file-editor");
+    if (editor) {
+      if (command === "open-editor") return run("pane.focus", { pane: editor.pane });
+      if (here.length === 1) return notify({ title: "File Editor is the only pane", body: "Split the tab to keep it open when closing the editor." });
+      return run("pane.close", { pane: editor.pane });
+    }
+    const beside = here.find(p => p.focused) ?? here[0];
+    if (beside) run("pane.split", { pane: beside.pane, direction: "right", mod: "file-editor", props: { tab } });
+  }
+
+  togglePanel(id) {
+    const root = layout(), panel = find(root, "panel"), body = find(root, "panel-body");
+    if (!panel || !body) return;
+    const kids = (body.children ?? []).map(c => c.id);
+    if (!kids.includes(id)) return;
+    const on = !panel.hidden && body.active === id;
+    if (on) run("layout.hide", { id: "panel" });
+    else if (id === "search") run("project-search.open");
+    else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); }
   }
 
   // The side panel is remembered per space: switching shows that space's choice

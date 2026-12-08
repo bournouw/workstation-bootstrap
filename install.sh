@@ -105,15 +105,32 @@ mkdir -p "$HOME/notes/daily" "$HOME/notes/templates" "$HOME/notes/attachments"
 
 # 8. Herdr (terminals + coding agents) and its config
 export PATH="$HOME/.local/bin:$PATH"
+HERDR_HOME="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
+HERDR_FRESH=0
 if [ ! -d /Applications/Herdr.app ] && ! command -v herdr-app >/dev/null 2>&1; then
   info "Installing Herdr"
   curl -fsSL https://releases.herdr.dev/app/install.sh | sh
 fi
-if [ -d "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/layouts" ]; then
+if [ ! -d "$HERDR_HOME/layouts" ]; then
+  if [ -d /Applications/Herdr.app ]; then
+    info "Starting Herdr once to initialize $HERDR_HOME"
+    open -g -a /Applications/Herdr.app || true
+    for _ in $(seq 1 20); do
+      [ -d "$HERDR_HOME/layouts" ] && break
+      sleep 1
+    done
+    [ -d "$HERDR_HOME/layouts" ] && HERDR_FRESH=1
+  fi
+fi
+if [ -d "$HERDR_HOME/layouts" ]; then
   info "Installing Herdr config and Herdr Power Tools"
-  python3 "$REPO/herdr/install.py"
+  if [ "$HERDR_FRESH" -eq 1 ]; then
+    python3 "$REPO/herdr/install.py" --switch-layout brutal-powertools
+  else
+    python3 "$REPO/herdr/install.py"
+  fi
 else
-  warn "Herdr hasn't been started yet. Open it once, then re-run this script to install its config."
+  warn "Herdr hasn't been initialized yet. Open Herdr once, then re-run this script to install its config."
 fi
 
 # 9. Optional: Tailscale (not in Brewfile so work/MDM Macs can skip it)

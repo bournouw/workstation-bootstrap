@@ -26,6 +26,7 @@ Run by install.sh and install.ps1 after Herdr itself is installed. Safe to re-ru
 Herdr's own layouts and mods are never touched. Switch layouts with Ctrl/Cmd+Shift+L.
 """
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -287,6 +288,10 @@ def check_own_mods():
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Install Herdr config and Herdr Power Tools.")
+    parser.add_argument("--switch-layout", metavar="NAME",
+                        help="switch Herdr to this layout after installing (e.g. brutal-powertools)")
+    args = parser.parse_args()
     if not (HOME / "layouts").is_dir():
         sys.exit(f"No Herdr home at {HOME}. Start the Herdr app once, quit it, then run this again.")
     install_config()
@@ -295,6 +300,9 @@ def main():
     fix_powertools_layout()
     fix_usage_keybinding()
     check_own_mods()
+    if args.switch_layout and shutil.which("herdr-app"):
+        subprocess.run(["herdr-app", "do", "layout.switch", "--name", args.switch_layout], check=False)
+        info(f"switched layout to {args.switch_layout}")
     info("Herdr config installed. Pick a layout in Settings > Look, or press Ctrl/Cmd+Shift+L.")
 
 

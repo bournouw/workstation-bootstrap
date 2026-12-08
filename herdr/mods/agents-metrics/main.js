@@ -6,25 +6,24 @@ import { v_flex, h_flex } from "gpui-base";
 import { avatar, animated } from "./avatar.js";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
 
-// Low-poly rainbow border for a working agent's row: flat rainbow facets around the edge, alternately lit and
-// shaded like polygon faces, stepping one facet per tick (the avatar's 200ms timer). An overlay: it never
-// changes the row's size and takes no clicks of its own.
-const RAINBOW = ["#ff4d4d", "#ff9f43", "#ffd93d", "#4ade80", "#38bdf8", "#818cf8", "#c084fc"];
-const shade = (hex, k) => "#" + [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * k).toString(16).padStart(2, "0")).join("");
-const FX = 10, FY = 2, EDGE = 2;
-function rainbowEdge(tick) {
-  const n = 2 * (FX + FY);
-  const at = p => { const i = (((p - tick) % n) + n) % n, b = RAINBOW[i % RAINBOW.length]; return i % 2 ? shade(b, 0.72) : b; };
-  // Facets need an explicit cross size: a row centers its children instead of stretching them, so a facet
-  // with only flex_1 is 0px tall and the top and bottom edges vanish.
+// Castlevania: SotN MP-refill blue aura for a working agent's sidebar row: shimmering electric
+// sapphire/cyan aura rising upward around the row with a subtle pulsing mana glow.
+// Overlay only: never changes the row's size and takes no clicks of its own.
+const MANA = ["#0e2466", "#1842b0", "#286cf0", "#46a6ff", "#84e2ff", "#dcfbff", "#84e2ff", "#46a6ff", "#286cf0", "#1842b0"];
+const FX = 10, FY = 3, EDGE = 2;
+function manaAura(tick) {
+  const n = MANA.length;
+  const at = (p) => MANA[((p % n) + n) % n];
   const hrun = (count, pos) => Array.from({ length: count }, (_, i) => div().flex_1().h_full().bg(at(pos(i))));
   const vrun = (count, pos) => Array.from({ length: count }, (_, i) => div().flex_1().w_full().bg(at(pos(i))));
-  // One absolute strip per edge, so all four always draw: top and bottom run the width, left and right the height.
+  const mid = Math.floor(FX / 2);
   return div().absolute().inset_0().rounded(8).overflow_hidden()
-    .child(v_flex().absolute().inset_0().child(h_flex().w_full().h(EDGE).children(hrun(FX, i => i))))
-    .child(h_flex().absolute().inset_0().justify_end().child(v_flex().h_full().w(EDGE).children(vrun(FY, i => FX + i))))
-    .child(v_flex().absolute().inset_0().justify_end().child(h_flex().w_full().h(EDGE).children(hrun(FX, i => FX + FY + (FX - 1 - i)))))
-    .child(h_flex().absolute().inset_0().child(v_flex().h_full().w(EDGE).children(vrun(FY, i => 2 * FX + FY + (FY - 1 - i)))));
+    .child(div().absolute().inset_0().bg("#2474ff22").loop("opacity", { from: 0.35, to: 1, period: 1100 }))
+    .child(div().absolute().inset(EDGE).rounded(6).border(1).border_color("#68d4ff40"))
+    .child(v_flex().absolute().inset_0().child(h_flex().w_full().h(EDGE).children(hrun(FX, (i) => Math.abs(i - mid) + 4 - tick))))
+    .child(h_flex().absolute().inset_0().justify_end().child(v_flex().h_full().w(EDGE).children(vrun(FY, (i) => i + tick))))
+    .child(v_flex().absolute().inset_0().justify_end().child(h_flex().w_full().h(EDGE).children(hrun(FX, (i) => Math.abs(i - mid) - tick))))
+    .child(h_flex().absolute().inset_0().child(v_flex().h_full().w(EDGE).children(vrun(FY, (i) => i + tick))));
 }
 
 function find(node, id) {
@@ -100,7 +99,7 @@ export default class Agents extends View {
     if (!this.pendingPins.length) localStorage.removeItem("pins");
     this.migratingPins = new Set();
     this.tick = 0; this.anim = false;
-    cx.timer.every(200, (cx) => { if (this.anim) { this.tick++; cx.notify(); } });
+    cx.timer.every(130, (cx) => { if (this.anim) { this.tick++; cx.notify(); } });
     cx.timer.every(30000, (cx) => cx.notify());
   }
 
@@ -371,7 +370,7 @@ export default class Agents extends View {
         .items_center()
         .gap(9)
         .when(a.focused, (el) => el.bg(t.selected))
-        .when(a.status === "working", (el) => el.child(rainbowEdge(this.tick)))
+        .when(a.status === "working", (el) => el.child(manaAura(this.tick)))
         .cursor_pointer()
         .hover((s) => s.bg(t.hover))
         .on_hover((on, cx) => {

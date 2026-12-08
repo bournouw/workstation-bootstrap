@@ -15,7 +15,7 @@ const RETRY_KEY = "metrics.retry";
 // Per-agent details for the detail dialog (opened from this tab and from the Flow tab): { at, by: { address: detailOf() } }.
 const DETAIL_KEY = "metrics.detail";
 // What ASK STATUS types into an agent: a short, answerable request.
-const ASK_TEXT = "Resuma em até 5 linhas: o que você está fazendo agora, o que falta e se algo está bloqueado.";
+const ASK_TEXT = "Summarize in up to 5 lines: what you are doing now, what remains, and whether anything is blocked.";
 
 const DISTRO = null; // was "Ubuntu"; null = Windows Python (no WSL on this machine)
 const REFRESH_MS = 5000;
@@ -25,24 +25,38 @@ const COLLECT_MS = 120000;
 const STUCK_MS = COLLECT_MS + 15000; // a collector run older than this is treated as hung
 const scriptPath = () => wslPath(appHome()) + "/mods/agent-metrics/collect.py";
 
-// Low-poly rainbow border for a working agent's card: flat rainbow facets, alternately lit and shaded,
-// stepping one facet per tick (the avatar's 200ms timer). An overlay: no size change, takes no clicks.
-const RAINBOW = ["#ff4d4d", "#ff9f43", "#ffd93d", "#4ade80", "#38bdf8", "#818cf8", "#c084fc"];
-const shade = (hex, k) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * k).toString(16).padStart(2, "0")).join("");
-const FX = 14, FY = 5, EDGE = 3;
-function rainbowEdge(tick) {
-  const n = 2 * (FX + FY);
-  const at = (p) => { const i = (((p - tick) % n) + n) % n, b = RAINBOW[i % RAINBOW.length]; return i % 2 ? shade(b, 0.72) : b; };
-  // Facets need an explicit cross size: a row centers its children instead of stretching them, so a facet
-  // with only flex_1 is 0px tall and the top and bottom edges vanish.
+// Castlevania: SotN MP-refill blue aura for a working agent's card: electric sapphire/cyan waves
+// rising upward along the sides, shimmering across the crest, with a soft pulsing blue aura glow
+// and rising pixel sparks. Overlay only: no size change, takes no clicks.
+const MANA = ["#0e2466", "#1842b0", "#286cf0", "#46a6ff", "#84e2ff", "#dcfbff", "#84e2ff", "#46a6ff", "#286cf0", "#1842b0"];
+const FX = 14, FY = 6, EDGE = 3;
+// Rising pixel sparks inside the avatar column (x%, start phase, width, height, color).
+const SPARKS = [
+  [12, 0, 2, 4, "#84e2ff"], [34, 3, 2, 5, "#dcfbff"], [58, 1, 2, 4, "#46a6ff"],
+  [78, 4, 2, 5, "#84e2ff"], [22, 6, 2, 3, "#46a6ff"], [68, 7, 2, 4, "#dcfbff"],
+];
+function manaAura(tick) {
+  const n = MANA.length;
+  const at = (p) => MANA[((p % n) + n) % n];
   const hsegs = (count, pos) => Array.from({ length: count }, (_, i) => div().flex_1().h_full().bg(at(pos(i))));
   const vsegs = (count, pos) => Array.from({ length: count }, (_, i) => div().flex_1().w_full().bg(at(pos(i))));
-  // One absolute strip per edge, so all four always draw: top and bottom run the width, left and right the height.
+  const mid = Math.floor(FX / 2);
+  // Both left and right edges rise upward (bottom -> top); top shimmers bright as energy crests.
   return div().absolute().inset_0().overflow_hidden()
-    .child(v_flex().absolute().inset_0().child(h_flex().w_full().h(EDGE).children(hsegs(FX, (i) => i))))
-    .child(h_flex().absolute().inset_0().justify_end().child(v_flex().h_full().w(EDGE).children(vsegs(FY, (i) => FX + i))))
-    .child(v_flex().absolute().inset_0().justify_end().child(h_flex().w_full().h(EDGE).children(hsegs(FX, (i) => FX + FY + (FX - 1 - i)))))
-    .child(h_flex().absolute().inset_0().child(v_flex().h_full().w(EDGE).children(vsegs(FY, (i) => 2 * FX + FY + (FY - 1 - i)))));
+    .child(div().absolute().inset_0().bg("#2474ff1c").loop("opacity", { from: 0.35, to: 1, period: 1100 }))
+    .child(div().absolute().inset(EDGE).border(1).border_color("#68d4ff44"))
+    .child(v_flex().absolute().inset_0().child(h_flex().w_full().h(EDGE).children(hsegs(FX, (i) => Math.abs(i - mid) + 4 - tick))))
+    .child(h_flex().absolute().inset_0().justify_end().child(v_flex().h_full().w(EDGE).children(vsegs(FY, (i) => i + tick))))
+    .child(v_flex().absolute().inset_0().justify_end().child(h_flex().w_full().h(EDGE).children(hsegs(FX, (i) => Math.abs(i - mid) - tick))))
+    .child(h_flex().absolute().inset_0().child(v_flex().h_full().w(EDGE).children(vsegs(FY, (i) => i + tick))));
+}
+function manaSparks(tick) {
+  return div().absolute().inset_0().overflow_hidden().children(SPARKS.map(([x, phase, w, h, color]) => {
+    const step = (tick + phase) % 8;
+    const topPct = 86 - step * 11;
+    const op = step === 0 || step === 7 ? 0.25 : step === 3 || step === 4 ? 0.95 : 0.65;
+    return div().absolute().left(`${x}%`).top(`${topPct}%`).w(w).h(h).bg(color).opacity(op);
+  }));
 }
 
 // Opens the detail dialog of one agent (the same mod, role "detail"; the Flow tab opens it too).
@@ -63,8 +77,8 @@ export default class AgentMetrics extends View {
     this.auto = false; this.autoAt = 0; // play/pause: rotate the tabs
    
     this.view = "total"; // "total" = whole session (default), "turn" = last turn, "cost" = session cost
-    // Avatars step through their poses only while some agent is active (each tick redraws the window).
-    cx.timer.every(200, (cx) => { if (this.anim) { this.tick++; cx.notify(); } });
+    // Avatars step through their frames only while some agent is active (each tick redraws the window).
+    cx.timer.every(130, (cx) => { if (this.anim) { this.tick++; cx.notify(); } });
     cx.timer.every(1000, (cx) => {
       const rt = shared(RETRY_KEY);
       if (typeof rt === "number" && rt > (this.retryAt ?? 0)) { this.retryAt = rt; this.busy = false; this.refresh(cx); }
@@ -246,7 +260,7 @@ export default class AgentMetrics extends View {
         .child(cell(loading ? "…" : String(cfg.mcp), "MCP", false, false, tips.mcp))
         .child(cell(loading ? "…" : String(cfg.hooks), "HOOKS", true, false, tips.hooks)))
       .child(h_flex().border_t(2).border_color(fg).px(10).py(5).gap(8).items_start()
-        .child(div().flex_none().text_size(10).font_family(MONO).font_bold().text_color(fg).child(accounts.length > 1 ? `${accounts.length} CONTAS` : (accounts[0]?.org ?? "CONTA").toUpperCase()))
+        .child(div().flex_none().text_size(10).font_family(MONO).font_bold().text_color(fg).child(accounts.length > 1 ? `${accounts.length} ACCOUNTS` : (accounts[0]?.org ?? "ACCOUNT").toUpperCase()))
         .child(v_flex().flex_1().min_w(0)
           .children((accounts.length ? accounts : [{ name: "?" }]).map((x) =>
             div().truncate().text_size(11).font_family(MONO).font_black().text_color(fg).child(accounts.length > 1 ? `${x.name} ×${x.n}` : x.name)))))
@@ -457,7 +471,8 @@ export default class AgentMetrics extends View {
       const working = r.state === "working" || r.state === "waiting" || r.a.status === "working";
       return h_flex().id(`m-${r.a.address}`).w_full().ml(r.a.depth * 12).relative()
         .border(2).border_color(working ? "#00000000" : hot ? c : t.border).bg(hot ? c + "26" : t.surface)
-        .child(v_flex().flex_none().self_stretch().w(r.a.depth > 0 ? 46 : 60).pl(2).items_center().pb(4).bg(t.chrome).border_r(2).border_color(hot ? c : t.border)
+        .child(v_flex().flex_none().self_stretch().w(r.a.depth > 0 ? 46 : 60).pl(2).items_center().pb(4).bg(t.chrome).border_r(2).border_color(hot ? c : t.border).relative()
+          .when(working, (el) => el.child(manaSparks(this.tick)))
           .child(div().flex_1().flex().items_center().justify_center()
             .child(avatar(r.a.address, r.a.depth > 0 ? 4 : 5, r.state, this.tick)))
           // which agent this is: CLAUDE or CODEX, small and dim, just above the terminal code;
@@ -521,7 +536,7 @@ export default class AgentMetrics extends View {
                   .child(`@${(acctName(s?.account) ?? "?").split("@").pop().split(".")[0].toUpperCase()}`))))
             .child(compactBtn(r)).child(clearBtn(r))))
         // Last child: drawn over the avatar column and the content, so all four edges show.
-        .when(working, (el) => el.child(rainbowEdge(this.tick)));
+        .when(working, (el) => el.child(manaAura(this.tick)));
     };
 
     // Headline, and what each hover card lists (nothing until the first read: no empty cards).

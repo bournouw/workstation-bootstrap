@@ -13,7 +13,8 @@ This repo holds the config files and setup steps. Third-party tools are installe
 | `nvim/` | LazyVim config (plugin versions pinned in `lazy-lock.json`) | `~/.config/nvim` (symlink) |
 | `iterm2/com.googlecode.iterm2.plist` | iTerm2 settings: profiles, colors, font, hotkey window, gestures | iTerm2 loads it from this folder |
 | `zsh/.zshrc`, `zsh/.zprofile` | Shell config | `~/.zshrc`, `~/.zprofile` (symlinks) |
-| `install.ps1` | Windows: installs Herdr, its config, and Tailscale (`-SkipTailscale` to skip); can be re-run | — |
+| `install.ps1` | Windows: installs Herdr, its config, Tailscale (`-SkipTailscale`), and optional Neovim (`-WithNvim`); can be re-run | — |
+| `doctor.py` | Cross-platform health check (tools, versions, symlinks, Herdr mods, repo drift) | — |
 | `herdr/` | Herdr config: settings, keys per platform, my layouts and mods, `AGENTS.local.md` | `~/.config/herdr-app` (copies) |
 | `herdr/claude/limits.mjs` | Claude Code statusline that feeds Herdr's usage widget | `~/.claude/statusline/` (copy) |
 
@@ -25,21 +26,23 @@ git clone <your-remote>/workstation-bootstrap.git ~/Documents/workstation-bootst
 cd ~/Documents/workstation-bootstrap
 
 # 2. Quit iTerm2 if it's open (run this from Terminal.app), then:
-./install.sh
+./install.sh            # starts Herdr automatically on a fresh machine; pass --tailscale to include Tailscale
 
-# 3. On a fresh machine, start Herdr once so it creates ~/.config/herdr-app, then re-run:
-./install.sh
+# 3. Open a new iTerm2 window, then:
+nvim                    # first launch installs the plugins
 
-# 4. Open a new iTerm2 window, then:
-nvim            # first launch installs the plugins
+# 4. Optional: verify everything is healthy:
+python3 doctor.py
 ```
 
-On **Windows** (Herdr only), from PowerShell:
+On **Windows** (Herdr + Tailscale, plus optional Neovim with `-WithNvim`), from PowerShell:
 ```powershell
 git clone <your-remote>/workstation-bootstrap.git $HOME\Documents\workstation-bootstrap
 cd $HOME\Documents\workstation-bootstrap
 powershell -ExecutionPolicy Bypass -File .\install.ps1
-# On a fresh machine, start Herdr once from the Start menu, then re-run install.ps1
+# Optional flags: -SkipTailscale, -WithNvim
+# Verify setup:
+py -3 doctor.py
 ```
 
 `install.sh` is safe to run more than once. If a file it would replace already exists (for example `~/.zshrc`), the script moves it to `<file>.bak.<timestamp>` first.
@@ -100,6 +103,7 @@ Shell: `notes` opens the vault in Neovim.
 - **Antigravity (agy) usage** is in the same sidebar widget and dashboard as Claude and Codex. `herdr/mods/agent-usage-agy` is a copy of Power Tools' usage mod with agy added (tokens by day, project, model and session, plus weekly and 5-hour `%` limits from `agy usage --json`). Needs Node 22.5+. After the Power Tools sync, `install.py` points the `herdr-powertools` layout's usage block and `agent-usage` keybinding at it.
 - My own mods (`agent-metrics`, `agent-flow`, `agents-metrics`, `files-metrics`, `tabs-metrics`, `agent-usage-agy`) and the `brutal-metrics` and `brutal-powertools` layouts live in `herdr/`. `brutal-powertools` is the everyday one: brutal-metrics' look and Metrics/Flow panels, plus the usage widget, and Power Tools' Git and Search panels. `herdr/AGENTS.local.md` holds notes on them for coding agents.
 - **Claude usage** in the sidebar comes from `herdr/claude/limits.mjs`, a Claude Code statusline. The install puts it in `~/.claude/statusline/` and registers it, unless `~/.claude/settings.json` already has a statusline (then add its write to yours by hand). Limits show after Claude Code's next reply.
+- **Castlevania: Symphony of the Night avatars & mana aura**: active agents animate with SotN sprites (`alucard`, `bat`, `bitterfly`, `dark-skull`, `death`, `fire-skull`, `ghost`, `nightmare`, `skeleton`) wrapped in a rising MP-refill blue aura, and freeze dimmed on frame 0 when idle. To add or swap sprites, drop transparent `.gif` files in `herdr/mods/agent-metrics/sprites/gifs/` and run `uv run --with pillow python herdr/mods/agent-metrics/sprites/build.py`.
 - The Git panel's PR and CI marks need `gh auth login`.
 
 ### Git identity

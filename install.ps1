@@ -1,11 +1,12 @@
 # Bootstrap Herdr (terminals + coding agents), Tailscale, and Herdr config on Windows.
 # Safe to re-run: anything it replaces is backed up first (see herdr/install.py).
 #
-#   powershell -ExecutionPolicy Bypass -File .\install.ps1 [-SkipTailscale]
+#   powershell -ExecutionPolicy Bypass -File .\install.ps1 [-SkipTailscale] [-WithNvim]
 #
-# The rest of this repo (iTerm2, zsh, Neovim) is macOS-only: see install.sh.
+# iTerm2 and zsh are macOS-only (see install.sh); pass -WithNvim to also set up Neovim on Windows.
 param(
-  [switch]$SkipTailscale
+  [switch]$SkipTailscale,
+  [switch]$WithNvim
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,10 +38,19 @@ $packages = @(
   @{ Cmd = 'node'; Id = 'OpenJS.NodeJS.LTS' },
   @{ Cmd = 'rg';   Id = 'BurntSushi.ripgrep.MSVC' },
   @{ Cmd = 'gh';   Id = 'GitHub.cli' },
-  @{ Cmd = 'py';   Id = 'Python.Python.3.12' }
+  @{ Cmd = 'py';   Id = 'Python.Python.3.12' },
+  @{ Cmd = 'uv';   Id = 'astral-sh.uv' }
 )
 if (-not $SkipTailscale) {
   $packages += @{ Cmd = 'tailscale'; Id = 'Tailscale.Tailscale'; Path = (Join-Path $env:ProgramFiles 'Tailscale\tailscale-ipn.exe') }
+}
+if ($WithNvim) {
+  $packages += @(
+    @{ Cmd = 'nvim';    Id = 'Neovim.Neovim' },
+    @{ Cmd = 'fd';      Id = 'sharkdp.fd' },
+    @{ Cmd = 'fzf';     Id = 'junegunn.fzf' },
+    @{ Cmd = 'lazygit'; Id = 'JesseDuffield.lazygit' }
+  )
 }
 $missing = @($packages | Where-Object { -not (Test-PackageInstalled $_) })
 if ($missing.Count -gt 0 -and -not (Get-Command winget -ErrorAction SilentlyContinue)) {
@@ -79,13 +89,51 @@ if (Get-Command herdr-app -ErrorAction SilentlyContinue) {
 
 # 3. Herdr config: needs the Herdr home, which the app creates on its first start.
 $herdrHome = if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME } else { Join-Path $HOME '.config\herdr-app' }
+$herdrFresh = $false
 if (-not (Test-Path (Join-Path $herdrHome 'layouts'))) {
-  Warn "Herdr hasn't been started yet. Start it once from the Start menu, then re-run this script."
+  if (Get-Command herdr-app -ErrorAction SilentlyContinue) {
+    Info "Starting Herdr once to initialize $herdrHome"
+    Start-Process herdr-app
+    for ($i = 0; $i -lt 20; $i++) {
+      if (Test-Path (Join-Path $herdrHome 'layouts')) { $herdrFresh = $true; break }
+      Start-Sleep -Seconds 1
+    }
+  }
+}
+if (-not (Test-Path (Join-Path $herdrHome 'layouts'))) {
+  Warn "Herdr hasn't been initialized yet. Start it once from the Start menu, then re-run this script."
   exit 1
 }
 Info 'Installing Herdr config and Herdr Power Tools'
-py -3 -I (Join-Path $Repo 'herdr\install.py')
+$installArgs = @('-3', '-I', (Join-Path $Repo 'herdr\install.py'))
+if ($herdrFresh) { $installArgs += @('--switch-layout', 'brutal-powertools') }
+& py @installArgs
 if ($LASTEXITCODE -ne 0) { throw "herdr/install.py failed ($LASTEXITCODE)" }
+
+# 4. Optional: Neovim (LazyVim) + Obsidian vault folders on Windows
+if ($WithNvim) {
+  $nvimSrc = Join-Path $Repo 'nvim'
+  $nvimDst = Join-Path $env:LOCALAPPDATA 'nvim'
+  $alreadyLinked = $false
+  if (Test-Path $nvimDst) {
+    $item = Get-Item $nvimDst -Force
+    if ($item.LinkType -and ($item.Target -contains $nvimSrc)) {
+      $alreadyLinked = $true
+      Info "already linked: $nvimDst"
+    } else {
+      $stamp = Get-Date -Format 'yyyyMMddHHmmss'
+      Warn "backing up $nvimDst -> $nvimDst.bak.$stamp"
+      Move-Item $nvimDst "$nvimDst.bak.$stamp"
+    }
+  }
+  if (-not $alreadyLinked) {
+    New-Item -ItemType Junction -Path $nvimDst -Target $nvimSrc | Out-Null
+    Info "linked $nvimDst -> $nvimSrc"
+  }
+  foreach ($sub in @('daily', 'templates', 'attachments')) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $HOME "notes\$sub") | Out-Null
+  }
+}
 
 Info 'Done. Next steps:'
 Write-Host @'

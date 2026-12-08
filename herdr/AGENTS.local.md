@@ -45,6 +45,19 @@
 - Layout `brutal-powertools` (mine): brutal-metrics (coldtatooine/brutal-metrics) plus the
   `usage-side` block (agent-usage-agy), Power Tools' Git (`changes`, git-panel) and Search
   (`search` + the 0 px `search-keys` block) in `panel-body`.
-  `mods/tabs-metrics` shows Search/Git buttons only when `panel-body` has those children.
-  Not Power Tools': its sync leaves it alone. Power Tools' Editor (alt-e) needs tabs-names, so
-  it doesn't work in this layout.
+  `mods/tabs-metrics` shows Search/Git buttons only when `panel-body` has those children, and
+  handles `toggle-git`, `toggle-files`, `toggle-metrics`, `toggle-flow`, `toggle-search`, and
+  `toggle-editor` commands (`alt-g` and `alt-e` work in `brutal-powertools`).
+  Not Power Tools': its sync leaves it alone.
+
+## Castlevania: Symphony of the Night agent avatars
+
+- `mods/{agent-metrics,agents-metrics,agent-flow}/avatar.js` assign each agent a persistent random
+  SotN sprite from `sprites.js`, animating when active (`working`/`blocked`/`waiting`) and freezing
+  dimmed on frame 0 when idle.
+- Source animated `.gif` files live in `mods/agent-metrics/sprites/gifs/`, and pre-cropped square
+  PNG frames live in `mods/agent-metrics/sprites/frames/<name>/<idx>.png` (shared by all 3 mods).
+- To add, swap, or remove sprites: drop `.gif` files in `sprites/gifs/` and run
+  `uv run --with pillow python herdr/mods/agent-metrics/sprites/build.py`.
+- Working agents use a rising SotN MP-refill blue aura (`manaAura` / `manaSparks` in
+  `agent-metrics`, `agents-metrics`, and `agent-flow`) in place of the rotating rainbow border.

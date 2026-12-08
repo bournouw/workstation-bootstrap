@@ -43,7 +43,7 @@ export default class AgentFlow extends View {
     this.geom = null;       // last plan(), for routing new pulses
     this.tick = 0; this.anim = false;
     cx.timer.every(POLL_MS, (cx) => this.poll(cx));
-    if (needsTick) cx.timer.every(200, (cx) => { if (this.anim) { this.tick++; cx.notify(); } });
+    if (needsTick) cx.timer.every(130, (cx) => { if (this.anim) { this.tick++; cx.notify(); } });
   }
 
   // Agents of the selected space and their live sub-agent terminals, with a Metrics-style state.

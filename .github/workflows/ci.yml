@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  unix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check bash & zsh scripts
+        run: |
+          bash -n install.sh
+          bash -n zsh/.zshrc
+          bash -n zsh/.zprofile
+          bash install.sh --help
+      - name: Check Python syntax
+        run: python3 -m py_compile doctor.py herdr/install.py herdr/save.py herdr/mods/agent-metrics/collect.py herdr/mods/agent-metrics/sprites/build.py
+      - name: Check repo integrity (doctor --ci)
+        run: python3 doctor.py --ci
+      - name: Check Node scripts and run agent-usage-agy tests
+        run: |
+          node --check herdr/claude/limits.mjs
+          node --check herdr/mods/agent-usage-agy/collect.mjs
+          node --test herdr/mods/agent-usage-agy/*.test.mjs
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check PowerShell syntax (install.ps1)
+        shell: powershell
+        run: |
+          $tokens = $null; $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD\install.ps1", [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_ }
+            exit 1
+          }
+      - name: Check repo integrity and Python syntax
+        shell: powershell
+        run: |
+          python -m py_compile doctor.py herdr/install.py herdr/save.py herdr/mods/agent-metrics/collect.py herdr/mods/agent-metrics/sprites/build.py
+          python doctor.py --ci
+      - name: Run agent-usage-agy tests on Windows
+        shell: powershell
+        run: node --test herdr/mods/agent-usage-agy/*.test.mjs
