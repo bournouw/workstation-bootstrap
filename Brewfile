@@ -14,5 +14,8 @@ brew "uv"           # Python tooling (also used for claude-monitor)
 # Shell
 brew "autojump"
 
+# Herdr Power Tools (Herdr itself comes from its own installer: see install.sh)
+brew "gh"           # Git panel: PR and CI marks
+
 # Notes (obsidian.nvim works on the ~/notes vault)
 cask "obsidian"
