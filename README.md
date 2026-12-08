@@ -1,6 +1,6 @@
 # workstation-bootstrap
 
-My terminal setup for macOS: **iTerm2**, **Neovim (LazyVim)**, and **zsh (Oh My Zsh)**.
+My terminal setup for macOS: **iTerm2**, **Neovim (LazyVim)**, **zsh (Oh My Zsh)** and **Herdr**. Herdr also installs on Windows with `install.ps1`.
 
 This repo holds the config files and setup steps. Third-party tools are installed from their own sources (Homebrew, installers) and are not bundled here.
 
@@ -13,6 +13,9 @@ This repo holds the config files and setup steps. Third-party tools are installe
 | `nvim/` | LazyVim config (plugin versions pinned in `lazy-lock.json`) | `~/.config/nvim` (symlink) |
 | `iterm2/com.googlecode.iterm2.plist` | iTerm2 settings: profiles, colors, font, hotkey window, gestures | iTerm2 loads it from this folder |
 | `zsh/.zshrc`, `zsh/.zprofile` | Shell config | `~/.zshrc`, `~/.zprofile` (symlinks) |
+| `install.ps1` | Windows: installs Herdr and its config, can be re-run | — |
+| `herdr/` | Herdr config: settings, keys per platform, my layouts and mods, `AGENTS.local.md` | `~/.config/herdr-app` (copies) |
+| `herdr/claude/limits.mjs` | Claude Code statusline that feeds Herdr's usage widget | `~/.claude/statusline/` (copy) |
 
 ## Quick start
 
@@ -28,6 +31,13 @@ cd ~/Documents/workstation-bootstrap
 nvim            # first launch installs the plugins
 ```
 
+On **Windows** (Herdr only), from PowerShell:
+```powershell
+git clone <your-remote>/workstation-bootstrap.git $HOME\Documents\workstation-bootstrap
+cd $HOME\Documents\workstation-bootstrap
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
 `install.sh` is safe to run more than once. If a file it would replace already exists (for example `~/.zshrc`), the script moves it to `<file>.bak.<timestamp>` first.
 
 ## What `install.sh` does
@@ -39,6 +49,7 @@ nvim            # first launch installs the plugins
 5. Creates the symlinks for `~/.config/nvim`, `~/.zshrc`, and `~/.zprofile`.
 6. Sets iTerm2 to **load its settings from `iterm2/`** in this repo.
 7. Creates the `~/notes` vault folders (`daily/`, `templates/`, `attachments/`) that obsidian.nvim expects.
+8. Installs **Herdr** if it's missing, then runs `herdr/install.py` to install its config and Herdr Power Tools (see [Herdr](#herdr)).
 
 ## Manual steps
 
@@ -74,6 +85,18 @@ Keymaps (`<leader>o…`): `on` new note · `oo` open note · `os` search · `od`
 
 Shell: `notes` opens the vault in Neovim.
 
+### Herdr
+[Herdr](https://herdr.dev) is the desktop app for terminals and coding agents. Its installer also sets up herdr-core (`hc`), and the app updates itself after that. On macOS it needs Apple silicon.
+
+- **Start Herdr once before the config step.** The Herdr home (`~/.config/herdr-app`) only exists after the first launch. If it's missing, the install scripts say so; open Herdr, then re-run the script.
+- `herdr/install.py` copies the config in `herdr/` into the Herdr home. Anything it replaces that differs is moved to `~/.config/herdr-app-backups/<timestamp>/` first. Herdr's own layouts and mods are never touched.
+- **Keys** are kept per platform (`keys.windows.json`, `keys.macos.json`) because Herdr's default shortcuts differ between the two. A platform without a saved file keeps Herdr's defaults plus the Power Tools shortcuts.
+- **[Herdr Power Tools](https://github.com/stefanoginella/herdr-powertools)** (file editor, Git panel, project search, usage widget…) is installed from upstream, not copied into this repo. It's cloned into `~/.local/share/herdr-powertools` and updated on each run. Its shortcuts are only added where the key is still free. Spotify Mini is left out on Windows (it's macOS-only).
+- **Antigravity (agy) usage** is in the same sidebar widget and dashboard as Claude and Codex. `herdr/mods/agent-usage-agy` is a copy of Power Tools' usage mod with agy added (tokens by day, project, model and session; agy keeps no limit on disk, so there's no %). Needs Node 22.5+. After the Power Tools sync, `install.py` points the `herdr-powertools` layout's usage block at it.
+- My own mods (`agent-metrics`, `agent-flow`, `agents-metrics`, `files-metrics`, `tabs-metrics`, `agent-usage-agy`) and the `brutal-metrics` and `brutal-powertools` layouts live in `herdr/`. `brutal-powertools` is the everyday one: brutal-metrics' look and Metrics/Flow panels, plus the usage widget, and Power Tools' Git and Search panels. `herdr/AGENTS.local.md` holds notes on them for coding agents.
+- **Claude usage** in the sidebar comes from `herdr/claude/limits.mjs`, a Claude Code statusline. The install puts it in `~/.claude/statusline/` and registers it, unless `~/.claude/settings.json` already has a statusline (then add its write to yours by hand). Limits show after Claude Code's next reply.
+- The Git panel's PR and CI marks need `gh auth login`.
+
 ### Git identity
 Git identity is not managed here. Set it on each machine:
 ```bash
@@ -86,7 +109,13 @@ For anything that applies to one machine only (work credentials, extra PATH entr
 
 ## Keeping the repo up to date
 
-Because the configs are symlinked or loaded from the repo, changes you make on the machine happen directly in the repo. To save them:
+Because the configs are symlinked or loaded from the repo, changes you make on the machine happen directly in the repo. Herdr is the exception: it rewrites its files in place, so its config is copied. After changing Herdr, copy its config back into the repo first:
+```bash
+python3 herdr/save.py      # Windows: py -3 herdr\save.py
+```
+It saves settings, `keys.json` (as `keys.<platform>.json`), `AGENTS.local.md`, and your own layouts and mods. It leaves out what Herdr ships, Power Tools, and files Herdr writes itself.
+
+To save them:
 ```bash
 cd ~/Documents/workstation-bootstrap
 git status && git commit -am "Update config" && git push

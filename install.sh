@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bootstrap iTerm2 + Neovim (LazyVim) + zsh on a new Mac.
+# Bootstrap iTerm2 + Neovim (LazyVim) + zsh + Herdr on a new Mac.
 # Safe to re-run: existing files are backed up to <file>.bak.<timestamp> before being replaced by symlinks.
 set -euo pipefail
 
@@ -72,9 +72,23 @@ fi
 # 7. Obsidian vault folders expected by nvim/lua/plugins/obsidian.lua
 mkdir -p "$HOME/notes/daily" "$HOME/notes/templates" "$HOME/notes/attachments"
 
+# 8. Herdr (terminals + coding agents) and its config
+if [ ! -d /Applications/Herdr.app ] && ! command -v herdr-app >/dev/null 2>&1; then
+  info "Installing Herdr"
+  curl -fsSL https://releases.herdr.dev/app/install.sh | sh
+fi
+if [ -d "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/layouts" ]; then
+  info "Installing Herdr config and Herdr Power Tools"
+  python3 "$REPO/herdr/install.py"
+else
+  warn "Herdr hasn't been started yet. Open it once, then re-run this script to install its config."
+fi
+
 info "Done. Next steps:"
 cat <<'EOF'
   - Open iTerm2 and confirm the Default profile uses "MesloLGS NF".
   - Run `nvim` once; lazy.nvim installs plugins pinned in lazy-lock.json. Then run :checkhealth.
   - Optional: install Claude Code for claudecode.nvim (see README).
+  - In Herdr, press Cmd+Shift+L (or Settings > Look) to pick a layout: herdr-powertools or brutal-metrics.
+  - Sign in to GitHub for Herdr's Git panel marks: gh auth login
 EOF
