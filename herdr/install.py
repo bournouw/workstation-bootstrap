@@ -132,14 +132,18 @@ def install_claude_statusline():
         shutil.copy2(src, dst)
         info(f"installed {dst}")
     settings = claude / "settings.json"
-    data = json.loads(settings.read_text(encoding="utf-8") or "{}") if settings.is_file() else {}
+    data = json.loads(settings.read_text(encoding="utf-8-sig") or "{}") if settings.is_file() else {}
     if "statusLine" in data:
-        if dst.as_posix() not in json.dumps(data["statusLine"]).replace("\\\\", "/").replace("~", str(Path.home()).replace("\\", "/")):
+        existing = json.dumps(data["statusLine"]).replace("\\\\", "/").replace("~", str(Path.home()).replace("\\", "/"))
+        needle = dst.as_posix()
+        if WINDOWS:
+            existing, needle = existing.lower(), needle.lower()
+        if needle not in existing:
             warn(f"{settings} already has a statusLine: add the write from {dst} to it by hand")
         return
     data = {"statusLine": {"type": "command", "command": f'node "{dst.as_posix()}"'}, **data}
     stage = settings.with_name(".install-settings.json")
-    stage.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    stage.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     os.replace(stage, settings)
     info(f"registered the statusline in {settings}")
 
@@ -151,7 +155,11 @@ def git(*args, cwd=None):
 def fetch_powertools():
     if (POWERTOOLS / ".git").is_dir():
         info(f"updating {POWERTOOLS}")
-        git("pull", "--ff-only", "--quiet", cwd=POWERTOOLS)
+        try:
+            git("fetch", "--quiet", "--depth", "1", "origin", cwd=POWERTOOLS)
+            git("reset", "--hard", "--quiet", "FETCH_HEAD", cwd=POWERTOOLS)
+        except subprocess.CalledProcessError:
+            warn(f"could not update {POWERTOOLS} (offline?); using existing checkout")
     else:
         info(f"cloning Herdr Power Tools into {POWERTOOLS}")
         POWERTOOLS.parent.mkdir(parents=True, exist_ok=True)
@@ -160,9 +168,9 @@ def fetch_powertools():
 
 def merge_keys(ours_path):
     """Add Power Tools' shortcuts to keys.json wherever the key is still free."""
-    ours = json.loads(ours_path.read_text(encoding="utf-8"))
+    ours = json.loads(ours_path.read_text(encoding="utf-8-sig"))
     path = HOME / "keys.json"
-    theirs = json.loads(path.read_text(encoding="utf-8") or "{}") if path.is_file() else {}
+    theirs = json.loads(path.read_text(encoding="utf-8-sig") or "{}") if path.is_file() else {}
     added = 0
     for section, bindings in ours.items():
         have = theirs.setdefault(section, {})
@@ -213,7 +221,7 @@ def fix_powertools_layout(home=None):
     path = home / "layouts" / "herdr-powertools.json"
     if not path.is_file():
         return
-    root = json.loads(path.read_text(encoding="utf-8"))
+    root = json.loads(path.read_text(encoding="utf-8-sig"))
     changed = []
 
     def walk(node):
@@ -238,6 +246,46 @@ def fix_powertools_layout(home=None):
         info("herdr-powertools layout: " + ", ".join(changed))
 
 
+def fix_usage_keybinding(home=None):
+    """Point any mod.open:agent-usage shortcut at agent-usage-agy (covers macOS without keys.macos.json)."""
+    home = home or HOME
+    path = home / "keys.json"
+    if not path.is_file() or not (home / "mods" / USAGE_MOD).is_dir():
+        return
+    data = json.loads(path.read_text(encoding="utf-8-sig") or "{}")
+    changed = 0
+    for bindings in data.values():
+        if not isinstance(bindings, dict):
+            continue
+        for key, action in list(bindings.items()):
+            if action == "mod.open:agent-usage":
+                bindings[key] = f"mod.open:{USAGE_MOD}"
+                changed += 1
+    if changed:
+        stage = path.with_name(".install-keys.json")
+        stage.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+        os.replace(stage, path)
+        info(f"keys.json: {changed} shortcut(s) pointed at {USAGE_MOD}")
+
+
+def check_own_mods():
+    if not shutil.which("herdr-app"):
+        warn("herdr-app is not on the PATH: skipping `herdr-app check` of custom mods")
+        return
+    failed = []
+    for d in sorted((REPO / "mods").iterdir()):
+        if not d.is_dir():
+            continue
+        r = subprocess.run(["herdr-app", "check", str(HOME / "mods" / d.name)],
+                           capture_output=True, text=True)
+        if r.returncode:
+            failed.append(d.name)
+            warn(f"check failed: {d.name}\n{r.stdout}{r.stderr}")
+    if failed:
+        sys.exit(f"{len(failed)} custom mod(s) failed herdr-app check: {', '.join(failed)}")
+    info("every custom mod passed herdr-app check")
+
+
 def main():
     if not (HOME / "layouts").is_dir():
         sys.exit(f"No Herdr home at {HOME}. Start the Herdr app once, quit it, then run this again.")
@@ -245,6 +293,8 @@ def main():
     install_claude_statusline()
     install_powertools()
     fix_powertools_layout()
+    fix_usage_keybinding()
+    check_own_mods()
     info("Herdr config installed. Pick a layout in Settings > Look, or press Ctrl/Cmd+Shift+L.")
 
 

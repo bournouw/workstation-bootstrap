@@ -5,8 +5,8 @@ return {
     "obsidian-nvim/obsidian.nvim",
     version = "*",
     event = {
-      "BufReadPre " .. vault .. "/*.md",
-      "BufNewFile " .. vault .. "/*.md",
+      "BufReadPre " .. vault .. "/**.md",
+      "BufNewFile " .. vault .. "/**.md",
     },
     cmd = "Obsidian",
     keys = {

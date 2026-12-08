@@ -176,7 +176,6 @@ export default class Glance {
     const g = groups.sort((x, y) => y.week.pct - x.week.pct)[0] ?? null;
     if (g) return null; // a regular row (widgetRows)
     if (!week) return null;
-    const now = Date.now();
     const when = (ms) => ms ? new Date(ms).toLocaleString("en-US", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
     const tip = [
       ...groups.map((x) => `agy ${x.name}: week ${x.week.pct}% used, resets ${when(x.week.resets)}`
@@ -187,19 +186,7 @@ export default class Glance {
       .child(agentIcon("agy", 12))
       .child(div().text_size(11.5).text_color(t.muted).child("agy"));
     const row = h_flex().id("usage-row-agy").h(13).gap(width < 210 ? 4 : 8).items_center().tooltip(tip).child(label);
-    if (!g) {
-      return row.child(div().flex_1()).child(div().w(32).flex_none().text_right().font_family(MONO()).text_size(12).font_semibold().text_color(t.dim).child(tokens(week)));
-    }
-    const pct = g.week.pct;
-    // Even pace: the share of the 7-day window gone by.
-    const gone = g.week.resets ? Math.min(1, Math.max(0, 1 - (g.week.resets - now) / WEEK_MS)) : null;
-    const level = pct >= 100 ? "out" : gone !== null && pct > gone * 100 + 10 ? "tight" : "ok";
-    const fill = Math.max(0, Math.min(100, pct));
-    const track = div().flex_1().min_w(0).h(4).rounded(2).bg(t.hover).relative()
-      .child(div().absolute().left(0).top(0).h(4).rounded(2).w(`${fill}%`).bg(levelColor(level, t)));
-    if (gone !== null) track.child(div().absolute().top(-2).h(8).w(1).left(`${Math.round(gone * 100)}%`).bg(t.muted));
-    return row.child(track)
-      .child(div().w(32).flex_none().text_right().font_family(MONO()).text_size(12).font_semibold().text_color(t.foreground).child(`${Math.round(pct)}%`));
+    return row.child(div().flex_1()).child(div().w(32).flex_none().text_right().font_family(MONO()).text_size(12).font_semibold().text_color(t.dim).child(tokens(week)));
   }
 
   // Claude's reading: the collector's limits step, else the cache file alone (the highest of the

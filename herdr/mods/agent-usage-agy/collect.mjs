@@ -1960,7 +1960,7 @@ function agyStepTime(meta) {
 
 // [[ms, input, output, cache read, model], ...] of one conversation.
 function agyReadDb(DatabaseSync, file) {
-  const db = new DatabaseSync(file, { readOnly: true });
+  const db = new DatabaseSync(file, { readOnly: true, timeout: 2000 });
   try {
     const times = new Map();
     for (const r of db.prepare('select idx, metadata from steps where metadata is not null').all()) {
@@ -1996,8 +1996,9 @@ function agySummaries(DatabaseSync, home) {
   const out = new Map();
   const file = path.join(home, 'conversation_summaries.db');
   if (!exists(file)) return out;
-  const db = new DatabaseSync(file, { readOnly: true });
+  let db;
   try {
+    db = new DatabaseSync(file, { readOnly: true, timeout: 2000 });
     for (const r of db.prepare('select conversation_id, title, workspace_uris, parent_conversation_id from conversation_summaries').all()) {
       let project = null;
       try {
@@ -2010,10 +2011,26 @@ function agySummaries(DatabaseSync, home) {
       } catch { /* no workspace */ }
       out.set(r.conversation_id, { title: r.title || null, project, parent: r.parent_conversation_id || null });
     }
+  } catch (e) {
+    process.stderr.write(`collect: agy summaries: ${e.message}\n`);
   } finally {
-    db.close();
+    try { db?.close(); } catch {}
   }
   return out;
+}
+
+// Find `agy` on PATH or common per-user install locations (macOS GUI apps may not inherit ~/.zshrc PATH).
+function runAgyUsage(home) {
+  const opts = { encoding: 'utf8', timeout: 20000, windowsHide: true };
+  const r = spawnSync('agy', ['usage', '--json'], opts);
+  if (!r.error || r.error.code !== 'ENOENT') return r;
+  const fallbacks = process.platform === 'win32'
+    ? [path.join(home, 'AppData', 'Local', 'agy', 'bin', 'agy.exe')]
+    : [path.join(home, '.antigravity', 'antigravity', 'bin', 'agy'), path.join(home, '.local', 'bin', 'agy')];
+  for (const bin of fallbacks) {
+    if (exists(bin)) return spawnSync(bin, ['usage', '--json'], opts);
+  }
+  return r;
 }
 
 // agy's own quota: `agy usage --json` (agy asks Google with its own login, ~4 s). Kept for
@@ -2026,7 +2043,7 @@ function agyQuota(home, stateDir, now) {
   if (kept && kept.v === AGY_V && now - kept.at < AGY_QUOTA_MS) return kept.quota;
   let quota = null;
   try {
-    const r = spawnSync('agy', ['usage', '--json'], { encoding: 'utf8', timeout: 20000, windowsHide: true });
+    const r = runAgyUsage(home);
     const groups = JSON.parse(r.stdout || 'null')?.command?.data?.groups;
     if (Array.isArray(groups)) {
       const bucket = (g, w) => {

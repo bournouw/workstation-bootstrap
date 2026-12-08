@@ -16,6 +16,7 @@ brew "autojump"
 
 # Herdr Power Tools (Herdr itself comes from its own installer: see install.sh)
 brew "gh"           # Git panel: PR and CI marks
+brew "python"       # Python 3.11+ (tomllib for agent-metrics/collect.py, herdr/install.py)
 
 # Notes (obsidian.nvim works on the ~/notes vault)
 cask "obsidian"

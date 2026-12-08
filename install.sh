@@ -1,10 +1,29 @@
 #!/usr/bin/env bash
-# Bootstrap iTerm2 + Neovim (LazyVim) + zsh + Herdr on a new Mac.
+# Bootstrap iTerm2 + Neovim (LazyVim) + zsh + Herdr (+ optional Tailscale) on a new Mac.
 # Safe to re-run: existing files are backed up to <file>.bak.<timestamp> before being replaced by symlinks.
+#
+#   ./install.sh [--tailscale | --no-tailscale]
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STAMP="$(date +%Y%m%d%H%M%S)"
+INSTALL_TAILSCALE="ask"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --tailscale|--with-tailscale) INSTALL_TAILSCALE="yes" ;;
+    --no-tailscale|--without-tailscale) INSTALL_TAILSCALE="no" ;;
+    -h|--help)
+      echo "Usage: $0 [--tailscale | --no-tailscale]"
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1 (try --help)" >&2
+      exit 1
+      ;;
+  esac
+  shift
+done
 
 info() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m!!\033[0m %s\n' "$*"; }
@@ -29,9 +48,20 @@ link() {
 
 # 1. Homebrew
 if ! command -v brew >/dev/null 2>&1; then
+  if [ -x /opt/homebrew/bin/brew ]; then
+    eval "$(/opt/homebrew/bin/brew shellenv)"
+  elif [ -x /usr/local/bin/brew ]; then
+    eval "$(/usr/local/bin/brew shellenv)"
+  fi
+fi
+if ! command -v brew >/dev/null 2>&1; then
   info "Installing Homebrew"
   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-  eval "$(/opt/homebrew/bin/brew shellenv)"
+  if [ -x /opt/homebrew/bin/brew ]; then
+    eval "$(/opt/homebrew/bin/brew shellenv)"
+  elif [ -x /usr/local/bin/brew ]; then
+    eval "$(/usr/local/bin/brew shellenv)"
+  fi
 fi
 
 # 2. Packages
@@ -46,6 +76,7 @@ if [ ! -d "$HOME/.oh-my-zsh" ]; then
 fi
 
 # 4. MesloLGS NF font (used by the iTerm2 profile)
+mkdir -p "$HOME/Library/Fonts"
 FONT_URL="https://github.com/romkatv/powerlevel10k-media/raw/master"
 for f in "MesloLGS NF Regular.ttf" "MesloLGS NF Bold.ttf" "MesloLGS NF Italic.ttf" "MesloLGS NF Bold Italic.ttf"; do
   if [ ! -f "$HOME/Library/Fonts/$f" ]; then
@@ -73,6 +104,7 @@ fi
 mkdir -p "$HOME/notes/daily" "$HOME/notes/templates" "$HOME/notes/attachments"
 
 # 8. Herdr (terminals + coding agents) and its config
+export PATH="$HOME/.local/bin:$PATH"
 if [ ! -d /Applications/Herdr.app ] && ! command -v herdr-app >/dev/null 2>&1; then
   info "Installing Herdr"
   curl -fsSL https://releases.herdr.dev/app/install.sh | sh
@@ -84,11 +116,31 @@ else
   warn "Herdr hasn't been started yet. Open it once, then re-run this script to install its config."
 fi
 
+# 9. Optional: Tailscale (not in Brewfile so work/MDM Macs can skip it)
+if [ -d /Applications/Tailscale.app ] || command -v tailscale >/dev/null 2>&1; then
+  info "already installed: Tailscale"
+else
+  if [ "$INSTALL_TAILSCALE" = "ask" ] && [ -t 0 ]; then
+    printf '\033[1;34m==>\033[0m Install Tailscale? [y/N] '
+    read -r reply || reply=""
+    case "$reply" in
+      [Yy]|[Yy][Ee][Ss]) INSTALL_TAILSCALE="yes" ;;
+      *) INSTALL_TAILSCALE="no" ;;
+    esac
+  fi
+  if [ "$INSTALL_TAILSCALE" = "yes" ]; then
+    info "Installing Tailscale"
+    brew install --cask tailscale-app
+  else
+    info "Skipping Tailscale (pass --tailscale to install)"
+  fi
+fi
+
 info "Done. Next steps:"
 cat <<'EOF'
   - Open iTerm2 and confirm the Default profile uses "MesloLGS NF".
   - Run `nvim` once; lazy.nvim installs plugins pinned in lazy-lock.json. Then run :checkhealth.
   - Optional: install Claude Code for claudecode.nvim (see README).
-  - In Herdr, press Cmd+Shift+L (or Settings > Look) to pick a layout: herdr-powertools or brutal-metrics.
+  - In Herdr, press Cmd+Shift+L (or Settings > Look) to pick a layout: brutal-powertools, herdr-powertools, or brutal-metrics.
   - Sign in to GitHub for Herdr's Git panel marks: gh auth login
 EOF

@@ -5,11 +5,23 @@ plugins=(git)
 source $ZSH/oh-my-zsh.sh
 
 # autojump (`j <dir>` to jump to frequently used directories)
-[ -f /opt/homebrew/etc/profile.d/autojump.sh ] && . /opt/homebrew/etc/profile.d/autojump.sh
+if [ -f /opt/homebrew/etc/profile.d/autojump.sh ]; then
+  . /opt/homebrew/etc/profile.d/autojump.sh
+elif [ -f /usr/local/etc/profile.d/autojump.sh ]; then
+  . /usr/local/etc/profile.d/autojump.sh
+fi
 
 # PATH
-export PATH="$HOME/.local/bin:$PATH"
-[ -d "$HOME/.antigravity/antigravity/bin" ] && export PATH="$HOME/.antigravity/antigravity/bin:$PATH"
+case ":$PATH:" in
+  *":$HOME/.local/bin:"*) ;;
+  *) export PATH="$HOME/.local/bin:$PATH" ;;
+esac
+if [ -d "$HOME/.antigravity/antigravity/bin" ]; then
+  case ":$PATH:" in
+    *":$HOME/.antigravity/antigravity/bin:"*) ;;
+    *) export PATH="$HOME/.antigravity/antigravity/bin:$PATH" ;;
+  esac
+fi
 
 # Aliases
 alias nv='nvim'

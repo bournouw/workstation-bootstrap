@@ -100,13 +100,14 @@ export default class AgentMetrics extends View {
           catch (e) { /* keep the last one */ }
         }
         const win = window()?.platform === "windows";
-        // Local change: this machine has no WSL distro, so on Windows run the collector with Windows Python.
-        // Passing ~/.claude as an extra root makes collect.py judge sessions by transcript age (no /proc here).
+        // Local change: this machine has no WSL distro, so on Windows run the collector with Windows Python
+        // (`py -3` first because install.ps1 installs the py launcher; fall back to `python` if needed).
         // Set DISTRO to a WSL distro name to go back to the original WSL route.
+        const winArgs = ["-X", "utf8", appHome() + "/mods/agent-metrics/collect.py", home() + "/.claude"];
         const r = await within(win && DISTRO
           ? exec("wsl.exe", ["-d", DISTRO, "python3", scriptPath(), wslPath(home()) + "/.claude"], { timeout: COLLECT_MS })
           : win
-            ? exec("python", ["-X", "utf8", appHome() + "/mods/agent-metrics/collect.py", home() + "/.claude"], { timeout: COLLECT_MS })
+            ? exec("py", ["-3", ...winArgs], { timeout: COLLECT_MS }).catch(() => exec("python", winArgs, { timeout: COLLECT_MS }))
             : exec("python3", [scriptPath(), home() + "/.claude"], { timeout: COLLECT_MS }), COLLECT_MS + 5000);
         if (run !== this.run) return;
         if (r.code !== 0) throw new Error((r.stderr || "collector failed").split("\n").slice(-2).join(" "));
@@ -343,8 +344,9 @@ export default class AgentMetrics extends View {
       const kind = s?.agent ?? kindOfApp(agents().find((x) => x.address === a.address)?.app);
       // Cost only in the COST tab. Codex runs on a ChatGPT plan: no price table applies (its card shows plan use).
       const { usd, estimated: est } = this.view === "cost" && priced(s) ? costOf(s.by_model) : { usd: 0, estimated: false };
-      // A terminal named after its shell's path (agy sets no title) is shown by its session's title instead.
-      const name = s?.title && /^[a-z]:[^a-z0-9 ]|\.exe$/i.test(a.name ?? "") ? s.title : a.name;
+      // A terminal named after its shell or path (agy sets no title) is shown by its session's title instead.
+      const shellName = /^[a-z]:[^a-z0-9 ]|\.exe$/i.test(a.name ?? "") || /^([/~]|(zsh|bash|fish|sh|pwsh|powershell)$)/i.test((a.name ?? "").trim());
+      const name = s?.title && shellName ? s.title : a.name;
       return { a, name, kids, state, s, u, usd, est, kind };
     });
 

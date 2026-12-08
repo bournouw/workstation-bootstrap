@@ -15,6 +15,7 @@ Usage: collect.py [--since <cursor>] [extra ~/.claude roots...]
 """
 import json, os, glob, re, sys, time
 from datetime import datetime
+from pathlib import Path
 
 HOME = os.path.expanduser("~")
 CLAUDE = os.path.join(HOME, ".claude")
@@ -33,7 +34,7 @@ HC_TAG = re.compile(r'^\s*(?:<pasted_content[^>]*>\s*)?<hc from="(t[0-9a-z]+)(?:
 
 def load_cache():
     try:
-        with open(CACHE) as f:
+        with open(CACHE, encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return {}
@@ -42,13 +43,43 @@ def load_cache():
 def save_cache(c):
     os.makedirs(os.path.dirname(CACHE), exist_ok=True)
     tmp = CACHE + ".tmp"
-    with open(tmp, "w") as f:
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(c, f)
     os.replace(tmp, CACHE)
 
 
 def pid_alive(pid):
-    return os.path.exists(f"/proc/{pid}")
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if os.path.isdir("/proc"):
+        return os.path.exists(f"/proc/{pid}")
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED => process exists
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
 
 
 def transcript_path(root, cwd, sid):
@@ -263,8 +294,10 @@ def proc_env(pid):
         return None
 
 
-def posix_path(p):
-    # A Windows path (drive or wsl.localhost UNC form) as WSL sees it.
+def local_path(p):
+    # On Windows, keep native paths intact. Under Linux/WSL, translate Windows paths to /mnt/<drive>/...
+    if os.name == "nt":
+        return p
     u = p.replace("\\", "/")
     m = re.match(r"^//wsl[.$]localhost/[^/]+(/.*)$", u, re.I)
     if m:
@@ -320,8 +353,8 @@ def config_of(native, root, cwd):
     Read from files only, so it is what is configured, not what is connected (claude.ai connectors
     live in the cloud and are not counted). Plugin MCP servers and hooks are read from their install
     folder, which only works for a native root (installPath is an OS path of the same machine)."""
-    cwd_p = posix_path(cwd)
-    home_root = os.path.dirname(root.rstrip("/"))
+    cwd_p = local_path(cwd)
+    home_root = os.path.dirname(root.rstrip("/\\"))
     settings = [os.path.join(root, "settings.json"), os.path.join(root, "settings.local.json")] + \
                [os.path.join(cwd_p, ".claude", n) for n in ("settings.json", "settings.local.json")]
     plugins, hooks = {}, []
@@ -334,7 +367,8 @@ def config_of(native, root, cwd):
     mcp = set()
     cj = read_json(os.path.join(home_root, ".claude.json"))
     mcp.update((cj.get("mcpServers") or {}).keys())
-    proj = (cj.get("projects") or {}).get(cwd_p) or {}
+    projects = cj.get("projects") or {}
+    proj = projects.get(cwd_p) or projects.get(cwd_p.replace("\\", "/")) or projects.get(cwd) or {}
     mcp.update((proj.get("mcpServers") or {}).keys())
     mcp.update(mcp_names(read_json(os.path.join(cwd_p, ".mcp.json"))))
     if native:
@@ -355,13 +389,13 @@ def account_of(native, root, pid, cwd):
     cfg_dir = env.get("CLAUDE_CONFIG_DIR") if native else None
     merged = dict(env)
     # env set in settings files reaches the agent too: user settings, then the project's
-    for p in [os.path.join(cfg_dir or root, "settings.json")] + [os.path.join(posix_path(cwd), ".claude", n) for n in ("settings.json", "settings.local.json")]:
+    for p in [os.path.join(cfg_dir or root, "settings.json")] + [os.path.join(local_path(cwd), ".claude", n) for n in ("settings.json", "settings.local.json")]:
         merged.update({k: str(v) for k, v in settings_env(p).items()})
     for key, label in CRED_ENV.items():
         if merged.get(key):
             return {"kind": "env", "label": label, "email": None, "org": None, "source": key}
     # The global config sits next to the config dir (~/.claude.json), or inside CLAUDE_CONFIG_DIR.
-    home_root = os.path.dirname(root.rstrip("/"))
+    home_root = os.path.dirname(root.rstrip("/\\"))
     candidates = [os.path.join(cfg_dir, ".claude.json")] if cfg_dir else [os.path.join(home_root, ".claude.json"), os.path.join(root, ".claude.json")]
     for c in candidates:
         try:
@@ -624,7 +658,7 @@ def agy_scan(db, st):
     if st.get("v") != AGY_V:
         st.clear(); st.update({"v": AGY_V, "rows": {}})
     rows = st["rows"]
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2)
+    con = sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
     try:
         ids = [r[0] for r in con.execute("select idx from gen_metadata order by idx")]
         last = max((int(k) for k in rows), default=-1)
@@ -651,7 +685,7 @@ def agy_sessions(homes, cache):
             continue
         summ = {}
         try:
-            con = sqlite3.connect(f"file:{os.path.join(home, 'conversation_summaries.db')}?mode=ro", uri=True, timeout=2)
+            con = sqlite3.connect(Path(home, "conversation_summaries.db").resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
             for cid, title, mod, parent, lui in con.execute(
                     "select conversation_id, title, last_modified_time, parent_conversation_id, last_user_input_step_index from conversation_summaries"):
                 summ[cid] = {"title": title or None, "mtime": epoch_ms(str(mod).replace(" ", "T")), "parent": parent or None, "lui": lui}
@@ -745,13 +779,21 @@ def main():
     found = []
     out = []
     since, extra = parse_args(sys.argv[1:])
-    # Native root (this WSL's ~/.claude) plus any extra roots given as arguments
-    # (e.g. /mnt/c/Users/<you>/.claude for Claude Code running on Windows).
-    roots = [(CLAUDE, True)] + [(r, False) for r in extra if os.path.isdir(r)]
+    # Native root (~/.claude) plus any distinct extra roots given as arguments
+    # (e.g. /mnt/c/Users/<you>/.claude when running inside WSL). Deduplicate by real path
+    # so passing ~/.claude redundantly never scans native sessions twice.
+    roots = [(CLAUDE, True)]
+    seen_roots = {os.path.normcase(os.path.realpath(CLAUDE))}
+    for r in extra:
+        if os.path.isdir(r):
+            rk = os.path.normcase(os.path.realpath(r))
+            if rk not in seen_roots:
+                seen_roots.add(rk)
+                roots.append((r, False))
     entries = [(root, native, p) for root, native in roots for p in glob.glob(os.path.join(root, "sessions", "*.json"))]
     for root, native, p in entries:
         try:
-            with open(p) as f:
+            with open(p, encoding="utf-8") as f:
                 s = json.load(f)
         except Exception:
             continue
@@ -782,14 +824,14 @@ def main():
     # Codex: its home sits next to each Claude config folder (~/.codex beside ~/.claude), on either OS.
     homes = []
     for root, _ in roots:
-        h = os.path.join(os.path.dirname(root.rstrip("/")), ".codex")
+        h = os.path.join(os.path.dirname(root.rstrip("/\\")), ".codex")
         if os.path.isdir(os.path.join(h, "sessions")) and os.path.normcase(os.path.realpath(h)) not in {os.path.normcase(os.path.realpath(x)) for x in homes}:
             homes.append(h)
     out += codex_sessions(homes, cache, found)
     # Antigravity CLI: its home is ~/.gemini/antigravity-cli beside each Claude config folder.
     agy_homes = []
     for root, _ in roots:
-        h = os.path.join(os.path.dirname(root.rstrip("/")), ".gemini", "antigravity-cli")
+        h = os.path.join(os.path.dirname(root.rstrip("/\\")), ".gemini", "antigravity-cli")
         if os.path.isdir(h) and os.path.normcase(os.path.realpath(h)) not in {os.path.normcase(os.path.realpath(x)) for x in agy_homes}:
             agy_homes.append(h)
     out += agy_sessions(agy_homes, cache)
