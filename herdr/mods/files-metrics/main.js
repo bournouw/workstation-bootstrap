@@ -2,7 +2,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
 import { spaces, panes, focused, hc, exec, readTextFile, watchFolder, theme, settings, window } from "herdr";
-import { SCENES, backdrop } from "./backdrop.js";
+import { SCENES, BackdropView } from "./backdrop.js";
 
 // Project root of an agent started as `wsl.exe -d <distro> ... cd /path && claude`: that /path as a Windows UNC folder.
 // The terminal's own cwd is the launch folder (e.g. \\wsl.localhost\Ubuntu\tmp) or wherever the agent later cd'd
@@ -59,11 +59,10 @@ export default class Files extends View {
   init(_props, cx) {
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
-    this.box = { width: 368, height: 960 };
+    this.bg = cx.new(BackdropView, { scene: SCENES.cavernGothic, opacity: 0.56, scrim: "#03050a52" });
     this.refresh(cx);
     cx.timer.every(10000, cx => this.refresh(cx));
     cx.timer.every(1000, cx => { if (key() !== this.context?.key) this.refresh(cx); });
-    cx.timer.every(SCENES.cavernGothic.ms, cx => { if (!this.file) cx.notify(); });
   }
 
   watch(root, cx) {
@@ -187,15 +186,7 @@ export default class Files extends View {
     if (key() !== this.context?.key) this.refresh(cx);
     const t = theme();
     return v_flex().id("files").relative().size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
-      .on_size_change((size, cx) => {
-        const z = settings()?.zoom || 1;
-        const w = Math.round(size.width / z), h = Math.round(size.height / z);
-        if (Math.abs(w - this.box.width) > 1 || Math.abs(h - this.box.height) > 1) {
-          this.box = { width: w, height: h };
-          cx.notify();
-        }
-      })
-      .when(!this.file, el => el.child(backdrop(SCENES.cavernGothic, this.box.width, this.box.height, { opacity: 0.56, scrim: "#03050a52" })))
+      .when(!this.file, el => el.child(div().absolute().inset_0().overflow_hidden().child(this.bg)))
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
         .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
         .child(div().font_semibold().child("Files"))

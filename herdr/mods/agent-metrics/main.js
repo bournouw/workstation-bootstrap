@@ -4,7 +4,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, HoverCard } from "gpui-base";
 import { avatar, animated } from "./avatar.js";
-import { SCENES, backdrop } from "./backdrop.js";
+import { SCENES, BackdropView } from "./backdrop.js";
 import { SCOPE_KEY, SCOPES, normDir, inScope } from "./scope.js";
 import { HIGH, detailOf, detailRows, winOf, kindOfApp, isCodex, priced, fmt, moneyOf, costTip, costOf, acctName, acctKey, turnOf, wslPath, turnsLeft, age, normPath, matchSessions } from "./model.js";
 import { spaces, agents, terminals, panes, focused, exec, hc, appHome, home, window, theme, run, shared, setShared, settings, props as blockProps, openOverlay, closeOverlay } from "herdr";
@@ -109,8 +109,8 @@ export default class AgentMetrics extends View {
    
     this.view = "total"; // "total" = whole session (default), "turn" = last turn, "cost" = session cost
     // Avatars step through their frames only while some agent is active (each tick redraws the window).
+    this.bg = cx.new(BackdropView, { scene: SCENES.cavernGothic, opacity: 0.56, scrim: "#03050a52" });
     cx.timer.every(130, (cx) => { if (this.anim) { this.tick++; cx.notify(); } });
-    cx.timer.every(SCENES.cavernGothic.ms, (cx) => cx.notify());
     cx.timer.every(1000, (cx) => {
       const rt = shared(RETRY_KEY);
       if (typeof rt === "number" && rt > (this.retryAt ?? 0)) { this.retryAt = rt; this.busy = false; this.refresh(cx); }
@@ -653,7 +653,7 @@ export default class AgentMetrics extends View {
           this.width = size.width; this.height = size.height; cx.notify();
         }
       })
-      .child(backdrop(SCENES.cavernGothic, this.width / z, this.height / z, { opacity: 0.56, scrim: "#03050a52" }))
+      .child(div().absolute().inset_0().overflow_hidden().child(this.bg))
       .child(this.hero(t, { space, rows: topRows, loading, tips, headline, totalTok, totalUsd, totalEst, cachePct, ctxPct, cfg, needs, waiting, subBusy, accounts }))
       .child(v_flex().id("metrics-list").flex_1().min_h(0).px(8).pb(8).gap(8).overflow_y_scrollbar()
         // A failed read: say so beside the data that is still shown, and retry on the next refresh (or now).

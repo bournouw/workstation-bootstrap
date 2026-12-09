@@ -10,7 +10,7 @@ import { SCOPE_KEY, SCOPES, normDir, inScope } from "./scope.js";
 import { agentAvatar, activeEdge, needsTick } from "./active.js";
 import { plan, lengthOf } from "./flow.js";
 import * as source from "./source.js";
-import { SCENES, backdrop } from "./backdrop.js";
+import { SCENES, BackdropView } from "./backdrop.js";
 
 const MONO = "JetBrains Mono";
 // Palette swatches (RECIPE): idle line, fired line (sand), pulse (sky); the orchestrator block as the Metrics summary.
@@ -45,9 +45,9 @@ export default class AgentFlow extends View {
     this.pulses = [];       // sends on screen: { key, from, to, pts, chunks, transit, fade, stage, arrived }
     this.geom = null;       // last plan(), for routing new pulses
     this.tick = 0; this.anim = false;
+    this.bg = cx.new(BackdropView, { scene: SCENES.cavernGothic, opacity: 0.56, scrim: "#03050a52" });
     cx.timer.every(POLL_MS, (cx) => this.poll(cx));
     if (needsTick) cx.timer.every(130, (cx) => { if (this.anim) { this.tick++; cx.notify(); } });
-    cx.timer.every(SCENES.cavernGothic.ms, (cx) => cx.notify());
   }
 
   // Agents of the selected space and their live sub-agent terminals, with a Metrics-style state.
@@ -192,7 +192,7 @@ export default class AgentFlow extends View {
           this.size = { width: size.width, height: size.height }; cx.notify();
         }
       })
-      .child(backdrop(SCENES.cavernGothic, W, H, { opacity: 0.56, scrim: "#03050a52" }));
+      .child(div().absolute().inset_0().overflow_hidden().child(this.bg));
     this.anim = nodes.some((n) => n.active);
     // Scope switch (shared with Metrics).
     const scopeRow = h_flex().id("flow-scope").flex_none().items_center().gap(6).mx(8).mt(8)

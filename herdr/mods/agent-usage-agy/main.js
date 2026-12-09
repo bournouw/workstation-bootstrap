@@ -43,7 +43,7 @@ import Glance, { agentIcon, publishLimits } from "./glance.js";
 import * as alias from "./alias.js";
 import { runRemote } from "./remote-run.js";
 import { RULES, PRICES, SEEN, cleanRules, cleanPrices, rulesSig, seen as seenList } from "./model-rules.js";
-import { SCENES, backdrop } from "./backdrop.js";
+import { SCENES, BackdropView } from "./backdrop.js";
 
 const HERE = () => `${appHome()}/mods/agent-usage-agy`;
 const SNAPSHOT = () => `${home()}/.local/state/herdr-usage/view.json`;
@@ -243,6 +243,7 @@ export default class Usage extends View {
     // Every shape drawn (the chart's, the hatches, the sparklines, the calendar's cells), by a key
     // with the data version and the size. They are made in a task (build()), never while drawing.
     this.shapes = new Map();
+    this.lastShapes = new Map();
     this.wanted = new Map();
     this.building = false;
     this.sizes = {};        // each agent's chart size, px at zoom 1
@@ -266,8 +267,8 @@ export default class Usage extends View {
     this.lastCollect = 0;
     this.drawMost = 0;
     this.memo = null;       // reading()
+    this.bg = cx.new(BackdropView, { scene: SCENES.cavernLake, opacity: 0.50, scrim: "#03050a6e", warmupMs: 450 });
     if (checking()) return;
-    cx.timer.every(SCENES.cavernLake.ms, (cx) => cx.notify());
     cx.timer.after(300, () => this.handle.focus());
     cx.spawn(async (cx) => {
       this.hasSettings = await readTextFile(`${appHome()}/mods/${SETTINGS_MOD}/mod.json`).then(text => text != null, () => false);
@@ -943,10 +944,11 @@ export default class Usage extends View {
     const s = this.shapes.get(key);
     if (s !== undefined) return s;
     this.wanted.set(key, build);
-    return null;
+    const slot = key.replace(/^([^|]+)\|\d+\|/, "$1|");
+    return this.lastShapes.get(slot) ?? null;
   }
 
-  // Makes the shapes the last draw asked for, a few at a time, then draws again.
+  // Makes the shapes the last draw asked for, in quick batches, then draws again.
   build(cx) {
     if (!this.wanted.size || this.building) return;
     const jobs = [...this.wanted];
@@ -955,11 +957,17 @@ export default class Usage extends View {
     cx.spawn(async (cx) => {
       await cx.sleep(0);
       try {
+        let n = 0;
         for (const [k, f] of jobs) {
-          if (!this.shapes.has(k)) this.shapes.set(k, f());
-          await cx.sleep(0);
+          if (!this.shapes.has(k)) {
+            const built = f();
+            this.shapes.set(k, built);
+            this.lastShapes.set(k.replace(/^([^|]+)\|\d+\|/, "$1|"), built);
+          }
+          if (++n % 8 === 0) await cx.sleep(0);
         }
         if (this.shapes.size > 600) this.shapes.clear();
+        if (this.lastShapes.size > 600) this.lastShapes.clear();
       } finally {
         this.building = false;
         cx.notify();
@@ -1915,7 +1923,7 @@ export default class Usage extends View {
         const d = { width: size.width / z, height: size.height / z };
         if (!this.dims || Math.abs(d.width - this.dims.width) > 1 || Math.abs(d.height - this.dims.height) > 1) { this.dims = d; cx.notify(); }
       })
-      .child(backdrop(SCENES.cavernLake, lay.W, lay.H, { opacity: 0.50, scrim: "#03050a6e" }))
+      .child(div().absolute().inset_0().overflow_hidden().child(this.bg))
       .child(this.header(t));
     const body = v_flex().id("usage-body").flex_1().min_h(0).overflow_y_scroll();
     if (this.failed) {
