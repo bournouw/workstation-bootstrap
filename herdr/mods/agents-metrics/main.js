@@ -4,18 +4,28 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { avatar, animated } from "./avatar.js";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
+import { SCENES, backdrop } from "./backdrop.js";
+import { agents, terminals, panes, focused, spaces, run, theme, settings, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
 
 // Castlevania: SotN auras for sidebar agent rows:
 //   - "mana":  MP-refill blue aura (working)
+//   - "solar": Golden-yellow Summon/Familiar aura (subagents are working)
 //   - "blood": Dark Metamorphosis crimson aura (completed task / needs your input)
 // Overlay only: never changes the row's size and takes no clicks of its own.
+const SUBAGENTS_KEY = "metrics.subagents";
+const SOLAR_GOLD = "#ffd93d";
 const AURA = {
   mana: {
     ramp: ["#0e2466", "#1842b0", "#286cf0", "#46a6ff", "#84e2ff", "#dcfbff", "#84e2ff", "#46a6ff", "#286cf0", "#1842b0"],
     wash: "#2474ff22",
     rim: "#68d4ff40",
     period: 1100,
+  },
+  solar: {
+    ramp: ["#423004", "#7a5808", "#b8860b", "#e6b422", "#ffd93d", "#fff6b0", "#ffd93d", "#e6b422", "#b8860b", "#7a5808"],
+    wash: "#f5c51824",
+    rim: "#ffe0664c",
+    period: 950,
   },
   blood: {
     ramp: ["#300409", "#5e0913", "#9c101d", "#d91c2c", "#ff4757", "#ffc2c8", "#ff4757", "#d91c2c", "#9c101d", "#5e0913"],
@@ -75,7 +85,7 @@ function title(tab, l) {
   const telling = live && live !== prog && !/^[~/]|^[A-Za-z]:\\/.test(live) && !live.includes("@") && live.toLowerCase() !== l?.program?.key;
   return (tab.name === prog || !tab.named) && telling ? live : tab.name;
 }
-const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
+const RANK = { blocked: 5, done: 4, subagents: 3, working: 2, idle: 1 };
 // A sub-agent without a pane isn't in agents(): its raw word, error counting as
 // blocked. It's never done: it reports to its parent, and the parent's done is the news.
 const kidStatus = (k, listed) => {
@@ -87,8 +97,8 @@ const SORTS = [
   { id: "grouped", label: "Grouped by space", icon: "layers" },
 ];
 const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[0];
-const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
-const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
+const SECTION = { 5: "Needs you", 4: "Done", 3: "Subagents", 2: "Working", 1: "Idle" };
+const SECTION_STATUS = { 5: "blocked", 4: "done", 3: "subagents", 2: "working" };
 
 function duration(ms) {
   const m = Math.floor(ms / 60000);
@@ -113,8 +123,11 @@ export default class Agents extends View {
     this.pendingPins = JSON.parse(localStorage.getItem("pins") ?? "[]");
     if (!this.pendingPins.length) localStorage.removeItem("pins");
     this.migratingPins = new Set();
+    this.box = { width: 268, height: 460 };
     this.tick = 0; this.anim = false;
-    cx.timer.every(130, (cx) => { if (this.anim) { this.tick++; cx.notify(); } });
+    cx.timer.every(130, (cx) => {
+      if (this.anim) { this.tick++; cx.notify(); }
+    });
     cx.timer.every(30000, (cx) => cx.notify());
   }
 
@@ -243,7 +256,13 @@ export default class Agents extends View {
 
   // compact: a ! for blocked where a header already says "Needs you".
   status(t, a, compact = false) {
-    const color = t[a.status] ?? t.dim;
+    const color = a.status === "subagents" ? SOLAR_GOLD : (t[a.status] ?? t.dim);
+    if (a.status === "subagents") {
+      if (compact) return div().size(7).mx(3).flex_none().bg(SOLAR_GOLD).loop("opacity", { from: 0.3, to: 1, period: 750 });
+      return div().flex_none().px(5).h(17).rounded(5).bg(SOLAR_GOLD + "28").border(1).border_color(SOLAR_GOLD + "66")
+        .text_size(10).font_bold().text_color(SOLAR_GOLD).flex().items_center()
+        .loop("opacity", { from: 0.55, to: 1, period: 950 }).child(`Sub ${a.subCount || ""}`.trim());
+    }
     if (a.status === "working") return div().size(7).mx(3).flex_none().bg(t.working).loop("opacity", { from: 0.25, to: 1, period: 800 });
     if (a.status === "blocked" && compact) return div().size(14).flex_none().rounded(4).bg(t.blocked + "26").text_size(10.5).font_bold().text_color(t.blocked).flex().items_center().justify_center().child("!");
     if (a.status === "blocked") return div().flex_none().px(6).h(18).rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).flex().items_center().child("Needs you");
@@ -272,8 +291,26 @@ export default class Agents extends View {
     const now = Date.now();
     this.track(list, now);
     this.hold(list);
+    const subByParent = shared(SUBAGENTS_KEY)?.by ?? {};
+    const busySubCount = (addr) => {
+      const termKids = this.tree(all, addr).filter((s) => {
+        const st = kidStatus(s.t, this.listed);
+        return st === "working" || st === "blocked";
+      }).length;
+      const inProc = (subByParent[addr] ?? []).filter((s) => s.status === "working" || s.status === "blocked").length;
+      return termKids + inProc;
+    };
+    const effStatus = (a) => {
+      if (a.status === "blocked") return "blocked";
+      return busySubCount(a.address) > 0 ? "subagents" : a.status;
+    };
+    this.anim = this.anim || list.some((a) => effStatus(a) === "subagents");
     const byPriority = sort.id === "priority";
-    const urgency = new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...this.tree(all, a.address).map((s) => RANK[kidStatus(s.t, this.listed)] ?? 0))]));
+    const urgency = new Map(list.map((a) => {
+      const st = effStatus(a);
+      const baseRank = st === "subagents" ? RANK.subagents : this.rank(a);
+      return [a.address, Math.max(baseRank, ...this.tree(all, a.address).map((s) => RANK[kidStatus(s.t, this.listed)] ?? 0))];
+    }));
     const rankOf = (a) => urgency.get(a.address);
     if (byPriority) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq);
     // Agents with sub-agents come first, nested; the loose ones follow.
@@ -335,7 +372,10 @@ export default class Agents extends View {
     }
 
     const row = (a, i, subs = []) => {
-      const pic = avatar(a.address, 2, a.status, this.tick);
+      const subCount = busySubCount(a.address);
+      const eff = effStatus(a);
+      const aView = eff === a.status ? a : { ...a, status: eff, subCount };
+      const pic = avatar(a.address, 2, eff, this.tick);
       const more = detail.get(a.address);
       // An agent on another machine (`vps/t7`) says which.
       const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
@@ -350,10 +390,10 @@ export default class Agents extends View {
           .hover((s) => s.bg(t.hover))
           .on_click(() => run("pane.focus", { pane: a.pane }))
           .child(div().flex_1().min_w(0).whitespace_nowrap().text_right().text_color(t.muted).child(String(i + 1)))
-          .child(h_flex().w(14).flex_none().items_center().justify_center().child(this.status(t, a, true)));
+          .child(h_flex().w(14).flex_none().items_center().justify_center().child(this.status(t, aView, true)));
       }
       const when = this.since(a);
-      const idle = a.status === "idle" && !a.focused;
+      const idle = eff === "idle" && !a.focused;
       const isPinned = a.pinned;
       const pin = div()
         .id(`pin-${a.address}`)
@@ -376,7 +416,7 @@ export default class Agents extends View {
       // Without a space header above (priority, pinned) the row names its space.
       const full = byPriority || isPinned;
       const name = full ? a.space_name || label(a) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
-      const aura = (a.status === "blocked" || a.status === "done") ? "blood" : a.status === "working" ? "mana" : null;
+      const aura = (eff === "blocked" || eff === "done") ? "blood" : eff === "subagents" ? "solar" : eff === "working" ? "mana" : null;
       return h_flex()
         .id(`ag-${a.address}`)
         .px(8)
@@ -409,7 +449,7 @@ export default class Agents extends View {
         .when(subs.length > 0, el => el.child(fold(a, subs)))
         .when(this.hovered === a.address, el => el.child(pin))
         .when(this.hovered !== a.address && Boolean(when), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - when))))
-        .child(this.status(t, a, byPriority && !isPinned));
+        .child(this.status(t, aView, byPriority && !isPinned));
     };
 
     // Groups in list order: spaces (grouped) or priority sections. Agents of a
@@ -425,7 +465,10 @@ export default class Agents extends View {
     // A group's header; it folds the group. Folded, it says how many and the most urgent state.
     const header = (g) => {
       const open = !this.folded.has(g.id);
-      const top = g.members.reduce((m, a) => ((RANK[a.status] ?? 0) > (RANK[m] ?? 0) ? a.status : m), null);
+      const top = g.members.reduce((m, a) => {
+        const st = effStatus(a);
+        return (RANK[st] ?? 0) > (RANK[m] ?? 0) ? st : m;
+      }, null);
       return h_flex()
         .id(g.id)
         .px(8)
@@ -442,7 +485,7 @@ export default class Agents extends View {
           open ? this.folded.add(g.id) : this.folded.delete(g.id);
           cx.notify();
         })
-        .child(div().truncate().text_color(t[g.status] ?? t.dim).child(g.label))
+        .child(div().truncate().text_color(g.status === "subagents" ? SOLAR_GOLD : (t[g.status] ?? t.dim)).child(g.label))
         .when(byPriority || !open, (el) => el.child(div().text_color(t.dim).child(String(g.members.length))))
         .child(div().flex_1())
         .when(!open, (el) => el
@@ -451,15 +494,29 @@ export default class Agents extends View {
     };
     const rows = collapsed
       ? list.flatMap(withKids)
-      : groups.flatMap((g, gi) => [...(gi > 0 ? [div().id(`div-${g.id}`).h(1).mx(8).mt(6).flex_none().bg(t.input)] : []), header(g), ...(this.folded.has(g.id) ? [] : g.members.flatMap(withKids))]);
+      : groups.flatMap((g, gi) => [...(gi > 0 ? [div().id(`div-${g.id}`).h(6).flex_none()] : []), header(g), ...(this.folded.has(g.id) ? [] : g.members.flatMap(withKids))]);
 
+    const hBot = this.box.height;
+    const hTop = shared("sidebar.spacesH") ?? hBot;
+    const totalH = hTop + hBot;
+    const wf = shared("bg.waterfall");
     return v_flex()
+      .relative()
       .size_full()
       .min_h(0)
+      .overflow_hidden()
       .bg(t.chrome)
-      .border_t(1)
-      .border_color(t.border)
       .text_size(13)
+      .on_size_change((size, cx) => {
+        const z = settings()?.zoom || 1;
+        const w = size.width / z, h = size.height / z;
+        if (Math.abs(w - this.box.width) > 0.5 || Math.abs(h - this.box.height) > 0.5) {
+          this.box = { width: w, height: h };
+          setShared("sidebar.agentsH", h);
+          cx.notify();
+        }
+      })
+      .when(!collapsed, (el) => el.child(backdrop(SCENES.waterfall, this.box.width, hBot, { opacity: 0.56, scrim: "#03050a52", offsetY: hTop, totalH, frame: wf })))
       .when(!collapsed, (el) =>
         el.child(
           h_flex()

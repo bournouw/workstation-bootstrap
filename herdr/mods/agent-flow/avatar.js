@@ -52,11 +52,11 @@ export function avatarOf(address) {
 }
 
 // Active agents animate their sprite; done stays full brightness inside the crimson aura; idle dims.
-export const animated = (status) => status === "blocked" || status === "working" || status === "waiting";
+export const animated = (status) => status === "blocked" || status === "working" || status === "waiting" || status === "subagents";
 
 const frameOf = (status, tick, count) => {
   if (count <= 1 || !animated(status)) return 0;
-  if (status === "waiting") return Math.floor(tick / 2) % count;
+  if (status === "waiting" || status === "subagents") return Math.floor(tick / 2) % count;
   return tick % count;
 };
 

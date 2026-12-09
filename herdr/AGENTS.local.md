@@ -61,4 +61,12 @@
   `uv run --with pillow python herdr/mods/agent-metrics/sprites/build.py`.
 - Working agents use a rising SotN MP-refill blue aura (`agentAura` / `auraSparks` in
   `agent-metrics`, `agents-metrics`, and `agent-flow`); completed (`done`) or input-blocked
-  (`blocked`) agents switch to a crimson SotN Dark Metamorphosis aura.
+  (`blocked`) agents switch to a crimson SotN Dark Metamorphosis aura; parents with active
+  subagents (`subagents`) switch to a golden-yellow SotN `solar` aura while their live
+  in-process (`agy` / Claude Code) and terminal subagents appear connected under them on the
+  right panel (`Metrics` and `Flow`).
+- Animated Underground Caverns pixel-art backgrounds (`herdr/assets/underground-caverns-*.gif`
+  and full-res RGB frames in `mods/agent-metrics/backgrounds/{waterfall,cavern-gothic,cavern-lake}/`)
+  span the left sidebar seamlessly across `spaces-metrics` + `agents-metrics` (synchronized via
+  `shared("bg.waterfall")`), the right panel (`files-metrics`, `agent-metrics`, `agent-flow`),
+  and the Usage dashboard (`agent-usage-agy`).

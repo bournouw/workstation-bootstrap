@@ -686,46 +686,89 @@ def agy_sessions(homes, cache):
         summ = {}
         try:
             con = sqlite3.connect(Path(home, "conversation_summaries.db").resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
-            for cid, title, mod, parent, lui in con.execute(
-                    "select conversation_id, title, last_modified_time, parent_conversation_id, last_user_input_step_index from conversation_summaries"):
-                summ[cid] = {"title": title or None, "mtime": epoch_ms(str(mod).replace(" ", "T")), "parent": parent or None, "lui": lui}
+            for cid, title, mod, parent, lui, aname, cstat, nfi, killed, scnt in con.execute(
+                    "select conversation_id, title, last_modified_time, parent_conversation_id, last_user_input_step_index, agent_name, status, not_fully_idle, killed, step_count from conversation_summaries"):
+                summ[cid] = {
+                    "title": title or None,
+                    "mtime": epoch_ms(str(mod).replace(" ", "T")),
+                    "parent": parent or None,
+                    "lui": lui,
+                    "agent_name": aname or None,
+                    "status": cstat or "",
+                    "not_fully_idle": bool(nfi),
+                    "killed": bool(killed),
+                    "steps": scnt or 0,
+                }
             con.close()
         except Exception as e:
             print(f"agy summaries: {e}", file=sys.stderr)
+        now_ms = int(time.time() * 1000)
         for cwd, cid in current.items():
             if not isinstance(cid, str):
                 continue
             # the conversation and its sub-agents (one level is what agy makes): their usage counts as one session
-            ids = [cid] + [k for k, v in summ.items() if v["parent"] == cid]
+            child_ids = [k for k, v in summ.items() if v["parent"] == cid]
+            ids = [cid] + child_ids
             info = summ.get(cid, {})
             mtime = max([summ[k]["mtime"] or 0 for k in ids if k in summ] or [0]) or None
-            if mtime and time.time() * 1000 - mtime > LIVE_S * 1000:
+            if mtime and now_ms - mtime > LIVE_S * 1000:
                 continue
             tot, turn, model, hist, ctx, win, base, gens = [0, 0, 0], [0, 0, 0], None, [], 0, 0, 0, 0
+            subagent_list = []
             for k in ids:
                 db = os.path.join(home, "conversations", k + ".db")
-                if not os.path.exists(db):
-                    continue
-                st = cache.setdefault("agy:" + k, {})
-                AGY_USED.add("agy:" + k)
-                try:
-                    agy_scan(db, st)
-                except Exception as e:
-                    print(f"agy {k}: {e}", file=sys.stderr)
-                    continue
-                lui = (summ.get(k) or {}).get("lui", -1)
-                for idx in sorted(st["rows"], key=int):
-                    i, o, cr, c, w, step, m = st["rows"][idx]
-                    if not (i or o or cr):
-                        continue
-                    gens += 1
-                    tot = [tot[0] + i, tot[1] + o, tot[2] + cr]
-                    if k == cid:
-                        if step > lui:
-                            turn = [turn[0] + i, turn[1] + o, turn[2] + cr]
-                        model, ctx, win = m or model, c or ctx, w or win
-                        base = base or c
-                        hist = (hist + [c])[-24:]
+                ki = summ.get(k) or {}
+                ktot, kctx, kwin, kmodel, kgens = [0, 0, 0], 0, 0, None, 0
+                if os.path.exists(db):
+                    st = cache.setdefault("agy:" + k, {})
+                    AGY_USED.add("agy:" + k)
+                    try:
+                        agy_scan(db, st)
+                    except Exception as e:
+                        print(f"agy {k}: {e}", file=sys.stderr)
+                    else:
+                        lui = ki.get("lui", -1)
+                        for idx in sorted(st["rows"], key=int):
+                            i, o, cr, c, w, step, m = st["rows"][idx]
+                            if not (i or o or cr):
+                                continue
+                            gens += 1
+                            kgens += 1
+                            tot = [tot[0] + i, tot[1] + o, tot[2] + cr]
+                            ktot = [ktot[0] + i, ktot[1] + o, ktot[2] + cr]
+                            kmodel, kctx, kwin = m or kmodel, c or kctx, w or kwin
+                            if k == cid:
+                                if step > lui:
+                                    turn = [turn[0] + i, turn[1] + o, turn[2] + cr]
+                                model, ctx, win = m or model, c or ctx, w or win
+                                base = base or c
+                                hist = (hist + [c])[-24:]
+                if k != cid and not ki.get("killed"):
+                    cst = ki.get("status") or ""
+                    km = ki.get("mtime") or 0
+                    if "WAITING" in cst:
+                        sub_st = "blocked"
+                    elif cst == "CASCADE_RUN_STATUS_RUNNING" or (ki.get("not_fully_idle") and km and now_ms - km < 30000):
+                        sub_st = "working"
+                    else:
+                        sub_st = "idle"
+                    if sub_st in ("working", "blocked"):
+                        subagent_list.append({
+                            "id": k,
+                            "name": ki.get("agent_name") or ki.get("title") or "subagent",
+                            "title": ki.get("title") or ki.get("agent_name") or "",
+                            "status": sub_st,
+                            "model": kmodel or model,
+                            "in": ktot[0],
+                            "out": ktot[1],
+                            "cache_read": ktot[2],
+                            "ctx": kctx,
+                            "window": kwin or win or None,
+                            "turns": kgens,
+                            "steps": ki.get("steps") or 0,
+                            "mtime": km or None,
+                        })
+            subagent_list.sort(key=lambda x: (0 if x["status"] == "blocked" else 1, -(x["mtime"] or 0)))
             if not gens and not info:
                 continue
             m = model or "gemini"
@@ -737,8 +780,48 @@ def agy_sessions(homes, cache):
                         "turns": gens, "tools": None, "model": model, "ctx": ctx, "base": base, "hist": hist,
                         "tool": None, "by_model": {m: tot + [0, 0]}, "window": win or None, "plan": None,
                         "title": info.get("title"), "config": {"mcp": [], "hooks": [], "plugins": []},
-                        "subagents": len(ids) - 1})
+                        "subagents": len(ids) - 1, "subagent_list": subagent_list})
     return out
+
+
+def claude_subagents(tp):
+    """Active in-process Claude Code subagents under <session>/subagents/agent-*.jsonl."""
+    if not tp:
+        return []
+    sdir = os.path.join(os.path.splitext(tp)[0], "subagents")
+    if not os.path.isdir(sdir):
+        return []
+    now = time.time()
+    active = []
+    for jp in glob.glob(os.path.join(sdir, "agent-*.jsonl")):
+        try:
+            mt = os.path.getmtime(jp)
+        except OSError:
+            continue
+        if now - mt > 90:
+            continue
+        base = os.path.splitext(jp)[0]
+        meta = read_json(base + ".meta.json")
+        if meta.get("finished") is True:
+            continue
+        aid = os.path.basename(base).removeprefix("agent-")
+        active.append({
+            "id": aid,
+            "name": meta.get("agentType") or "subagent",
+            "title": meta.get("description") or "",
+            "status": "working",
+            "model": meta.get("model"),
+            "in": 0,
+            "out": 0,
+            "cache_read": 0,
+            "ctx": 0,
+            "window": None,
+            "turns": 0,
+            "steps": 0,
+            "mtime": int(mt * 1000),
+        })
+    active.sort(key=lambda x: -(x["mtime"] or 0))
+    return active
 
 
 def parse_args(argv):
@@ -820,7 +903,8 @@ def main():
                     "mtime": mtime, "in": st["in"], "out": st["out"], "cache_read": st["cr"],
                     "cache_write": st["cw"], "turn": st["turn"], "turns": st["turns"], "tools": st["tools"],
                     "model": st["model"], "ctx": st["ctx"], "base": st["base"], "hist": st["hist"], "tool": st["tool"], "by_model": st["cost_by_model"],
-                    "title": st.get("custom") or st.get("title"), "config": config_of(native, root, cwd)})
+                    "title": st.get("custom") or st.get("title"), "config": config_of(native, root, cwd),
+                    "subagent_list": claude_subagents(tp)})
     # Codex: its home sits next to each Claude config folder (~/.codex beside ~/.claude), on either OS.
     homes = []
     for root, _ in roots:

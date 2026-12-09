@@ -26,12 +26,14 @@ export function withKinds(evs) {
 export const roleOf = (labels) => (Array.isArray(labels) ? labels.find((l) => /^role=/.test(l))?.slice(5) : labels?.role);
 
 // The orchestrator: the published value, else the terminal labelled role=orchestrator
-// (`hc label t24 role=orchestrator`), else the first node.
+// (`hc label t24 role=orchestrator`), else a parent with active subagents, else the first node.
 export function pickOrchestrator(nodes, published) {
   const addrs = new Set(nodes.map((n) => n.address));
   if (published && addrs.has(published)) return published;
   const labeled = nodes.find((n) => roleOf(n.labels) === "orchestrator");
-  return labeled?.address ?? nodes[0]?.address ?? null;
+  if (labeled) return labeled.address;
+  const delegating = nodes.find((n) => (n.kids ?? 0) > 0);
+  return delegating?.address ?? nodes[0]?.address ?? null;
 }
 
 // The sends worth drawing: the receiver is known, and both ends are among `here`.

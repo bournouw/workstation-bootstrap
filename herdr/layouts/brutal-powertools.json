@@ -37,12 +37,13 @@
         {
           "id": "sidebar-lists",
           "type": "column",
+          "divider": null,
           "children": [
             {
               "id": "spaces",
               "type": "block",
               "content": {
-                "mod": "spaces"
+                "mod": "spaces-metrics"
               },
               "size": {
                 "weight": 1

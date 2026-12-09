@@ -10,10 +10,13 @@ import { SCOPE_KEY, SCOPES, normDir, inScope } from "./scope.js";
 import { agentAvatar, activeEdge, needsTick } from "./active.js";
 import { plan, lengthOf } from "./flow.js";
 import * as source from "./source.js";
+import { SCENES, backdrop } from "./backdrop.js";
 
 const MONO = "JetBrains Mono";
 // Palette swatches (RECIPE): idle line, fired line (sand), pulse (sky); the orchestrator block as the Metrics summary.
 const LINE = "#3d3f34", FIRE = "#b09270", PULSE = "#adc1cc", INK = "#0a1312", HERO = "#7a8076", HERO_EDGE = "#95a7a7";
+const SOLAR_GOLD = "#ffd93d", SOLAR_LINE = "#e6b422";
+const SUBAGENTS_KEY = "metrics.subagents";
 const POLL_MS = 1000;     // new events (data, not animation)
 const HOT_MS = 8000;      // a fired route stays sand at least this long after the pulse fires, then fades
 const FADE_MS = 1500;     // sand back to the idle line
@@ -44,6 +47,7 @@ export default class AgentFlow extends View {
     this.tick = 0; this.anim = false;
     cx.timer.every(POLL_MS, (cx) => this.poll(cx));
     if (needsTick) cx.timer.every(130, (cx) => { if (this.anim) { this.tick++; cx.notify(); } });
+    cx.timer.every(SCENES.cavernGothic.ms, (cx) => cx.notify());
   }
 
   // Agents of the selected space and their live sub-agent terminals, with a Metrics-style state.
@@ -68,8 +72,31 @@ export default class AgentFlow extends View {
         title: (a?.title || x?.title || "").trim(), labels,
       });
     };
+    const subByParent = shared(SUBAGENTS_KEY)?.by ?? {};
+    const addInProc = (parentAddr, depth) => {
+      const subs = Array.isArray(subByParent[parentAddr]) ? subByParent[parentAddr] : [];
+      for (const sub of subs) {
+        if (!sub || (sub.status !== "working" && sub.status !== "blocked")) continue;
+        const subAddr = `${parentAddr}:sub:${String(sub.id ?? "").slice(0, 8)}`;
+        if (placed.has(subAddr)) continue;
+        placed.add(subAddr);
+        list.push({
+          address: subAddr,
+          parent: parentAddr,
+          inProcess: true,
+          sub,
+          status: sub.status,
+          focused: false,
+          depth,
+          name: shortName(null, sub.name, sub.title, subAddr),
+          title: (sub.title && sub.title !== sub.name ? sub.title : sub.model || "Subagent").trim(),
+          labels: {},
+        });
+      }
+    };
     const walk = (addr, depth) => {
       for (const x of all.filter((x) => x.parent === addr && x.state === "live")) { add(x, null, depth); walk(x.address, depth + 1); }
+      addInProc(addr, depth);
     };
     // The same scope switch as the Metrics tab (shared state): the shown space, the focused folder, or everything.
     const scope = shared(SCOPE_KEY) ?? "space";
@@ -84,11 +111,21 @@ export default class AgentFlow extends View {
     for (const a of here0) under(a.address, new Set([a.address]));
     for (const a of here0) { if (nested.has(a.address)) continue; add(term(a.address), a, 0); walk(a.address, 1); }
     for (const n of list) {
-      const busyKids = all.filter((x) => x.parent === n.address && x.state === "live" && (x.status === "working" || x.status === "blocked")).length;
+      if (n.inProcess) {
+        n.kids = 0;
+        n.state = n.status === "blocked" ? "blocked" : "working";
+        n.aura = n.state === "blocked" ? "blood" : "mana";
+        n.active = true;
+        continue;
+      }
+      const termKids = all.filter((x) => x.parent === n.address && x.state === "live" && (x.status === "working" || x.status === "blocked")).length;
+      const inProcKids = (subByParent[n.address] ?? []).filter((s) => s.status === "working" || s.status === "blocked").length;
+      const busyKids = termKids + inProcKids;
       n.kids = busyKids;
-      n.state = n.status === "blocked" ? "blocked" : busyKids > 0 ? "waiting" : n.status;
+      n.state = n.status === "blocked" ? "blocked" : busyKids > 0 ? "subagents" : n.status;
       n.aura = (n.state === "blocked" || n.state === "done") ? "blood"
-        : (n.state === "working" || n.state === "waiting" || n.status === "working") ? "mana"
+        : n.state === "subagents" ? "solar"
+        : (n.state === "working" || n.status === "working") ? "mana"
         : null;
       n.active = Boolean(n.aura);
     }
@@ -149,12 +186,13 @@ export default class AgentFlow extends View {
     // on_size_change reports window px; Herdr's zoom scales every px we draw, so divide it out.
     const zoom = settings()?.zoom || 1;
     const W = Math.floor(this.size.width / zoom), H = Math.floor(this.size.height / zoom);
-    const root = v_flex().id("flow-root").size_full().bg(t.chrome).overflow_hidden()
+    const root = v_flex().id("flow-root").relative().size_full().bg(t.chrome).overflow_hidden()
       .on_size_change((size, cx) => {
         if (Math.abs(size.width - this.size.width) > 1 || Math.abs(size.height - this.size.height) > 1) {
           this.size = { width: size.width, height: size.height }; cx.notify();
         }
-      });
+      })
+      .child(backdrop(SCENES.cavernGothic, W, H, { opacity: 0.56, scrim: "#03050a52" }));
     this.anim = nodes.some((n) => n.active);
     // Scope switch (shared with Metrics).
     const scopeRow = h_flex().id("flow-scope").flex_none().items_center().gap(6).mx(8).mt(8)
@@ -220,21 +258,27 @@ export default class AgentFlow extends View {
       return v_flex().absolute().left(b.x - 5).top(down ? b.y - 6 : b.y).w(10).h(6).items_center().children(down ? cells : cells.reverse());
     };
 
-    const color = { blocked: t.blocked, waiting: t.accent, working: t.working, done: t.done, idle: t.dim };
+    const color = { blocked: t.blocked, subagents: SOLAR_GOLD, waiting: t.accent, working: t.working, done: t.done, idle: t.dim };
     const stamp = (n, onHero) => {
-      const c = onHero ? INK : color[n.state] ?? t.dim, solid = n.active || n.state === "blocked";
-      const label = n.state === "blocked" ? "NEEDS YOU" : n.state === "waiting" ? `WAITING ${n.kids}` : String(n.state ?? "idle").toUpperCase();
+      const c = n.state === "subagents" ? SOLAR_GOLD : (onHero ? INK : color[n.state] ?? t.dim);
+      const solid = n.active || n.state === "blocked";
+      const label = n.state === "blocked" ? "NEEDS YOU"
+        : n.state === "subagents" ? `SUBAGENTS ${n.kids}`
+        : n.state === "waiting" ? `WAITING ${n.kids}`
+        : String(n.state ?? "idle").toUpperCase();
+      const textC = n.state === "subagents" ? INK : (solid ? (onHero ? HERO : t.accent_foreground ?? t.background) : c);
       const el = div().flex_none().px(5).h(16).flex().items_center().text_size(9.5).font_family(MONO).font_black()
-        .border(2).border_color(c).bg(solid ? c : "#00000000").text_color(solid ? (onHero ? HERO : t.accent_foreground ?? t.background) : c).child(label);
+        .border(2).border_color(c).bg(solid ? c : "#00000000").text_color(textC).child(label);
       if (n.state === "blocked") return el.loop("opacity", { from: 0.2, to: 1, period: 650 });
+      if (n.state === "subagents") return el.loop("opacity", { from: 0.55, to: 1, period: 950 });
       if (n.state === "waiting") return el.loop("opacity", { from: 0.45, to: 1, period: 1500 });
       return el;
     };
-    // Terminal code: click opens that agent's terminal, as on the Metrics cards.
+    // Terminal code: click opens that agent's terminal (or parent's for in-process subagents).
     const code = (n, ink) => div().id(`fc-${n.address}`).flex_none().cursor_pointer().font_bold().text_color(ink)
-      .hover((s) => s.text_color(t.accent).underline()).tooltip(`Open terminal ${n.address}`)
-      .on_click((_e, cx) => { cx.stop_propagation(); try { run("agent.focus", { terminal: n.address }); } catch (e) { /* gone */ } })
-      .child(n.address);
+      .hover((s) => s.text_color(t.accent).underline()).tooltip(n.inProcess ? `Focus parent ${n.parent}` : `Open terminal ${n.address}`)
+      .on_click((_e, cx) => { cx.stop_propagation(); try { run("agent.focus", { terminal: n.inProcess ? n.parent : n.address }); } catch (e) { /* gone */ } })
+      .child(n.inProcess ? "SUBAGENT" : n.address);
 
     // A send on its way to `n`: the sender's code on sand, blinking until the pulse arrives.
     const incoming = (n) => this.pulses.filter((p) => p.to === n.address && !p.arrived).slice(0, 1).map((p) =>
@@ -278,13 +322,14 @@ export default class AgentFlow extends View {
             .when(Boolean(n.title) && n.title.toUpperCase() !== n.name && (hero || !g.compact), (el) => el.child(
               div().flex_none().min_w(0).truncate().text_size(9).font_family(MONO).text_color(hero ? INK : t.dim).child(n.title)))
             .when(hero, (el) => el.child(h_flex().flex_none().gap(8).items_baseline().font_family(MONO).text_color(INK)
-              .child(div().text_size(20).font_black().child(`${evs.length} MSGS`))
+              .child(div().text_size(20).font_black().child(n.state === "subagents" ? `${n.kids} ACTIVE` : `${evs.length} MSGS`))
               .child(div().text_size(10.5).child(code(n, INK)))
               .children(incoming(n))
               .when(g.wide && Boolean(s.last), (e) => e.child(div().flex_1().min_w(0).truncate().text_size(10.5).child(`▸ ${s.last}`)))))
             .when(!hero, (el) => el.child(h_flex().flex_none().gap(8).items_baseline().text_size(10.5).font_family(MONO).text_color(sub)
-              .child(code(n, hot ? t.blocked : sub))
-              .child(counts(n, s))
+              .child(code(n, n.inProcess ? SOLAR_GOLD : (hot ? t.blocked : sub)))
+              .when(n.inProcess && Boolean(n.sub?.steps), (e) => e.child(div().flex_none().text_color(t.dim).child(`${n.sub.steps} STEPS`)))
+              .when(!n.inProcess, (e) => e.child(counts(n, s)))
               .children(incoming(n))
               .when(g.wide && Boolean(s.last), (e) => e.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`▸ ${s.last}`))))))
           )
@@ -311,9 +356,10 @@ export default class AgentFlow extends View {
       return el.opacity(shown).transition("opacity", { duration: 80, delay: when });
     }));
 
+    const lineColor = cos.state === "subagents" ? SOLAR_LINE : LINE;
     return root.child(scopeRow).when(Boolean(banner), (el) => el.child(banner)).child(div().id("flow-scroll").flex_1().min_h(0).overflow_y_scrollbar()
       .child(div().relative().w(W).h(g.height)
-        .children(g.lines.flatMap((pts) => poly(pts, LINE)))
+        .children(g.lines.flatMap((pts) => poly(pts, lineColor, cos.state === "subagents" ? 3 : 2)))
         .children(this.pulses.map(fired))
         .child(node(cos, g.cos, true))
         .children(others.map((n, i) => node(n, g.boxes[i], false)))));

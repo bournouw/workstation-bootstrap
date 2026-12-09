@@ -43,6 +43,7 @@ import Glance, { agentIcon, publishLimits } from "./glance.js";
 import * as alias from "./alias.js";
 import { runRemote } from "./remote-run.js";
 import { RULES, PRICES, SEEN, cleanRules, cleanPrices, rulesSig, seen as seenList } from "./model-rules.js";
+import { SCENES, backdrop } from "./backdrop.js";
 
 const HERE = () => `${appHome()}/mods/agent-usage-agy`;
 const SNAPSHOT = () => `${home()}/.local/state/herdr-usage/view.json`;
@@ -266,6 +267,7 @@ export default class Usage extends View {
     this.drawMost = 0;
     this.memo = null;       // reading()
     if (checking()) return;
+    cx.timer.every(SCENES.cavernLake.ms, (cx) => cx.notify());
     cx.timer.after(300, () => this.handle.focus());
     cx.spawn(async (cx) => {
       this.hasSettings = await readTextFile(`${appHome()}/mods/${SETTINGS_MOD}/mod.json`).then(text => text != null, () => false);
@@ -1905,7 +1907,7 @@ export default class Usage extends View {
     this.colors = this.palette(rv ?? this.snap?.ranges?.[this.range]);
     const range = RANGES.find((r) => r.id === this.range);
     const lay = this.fit();
-    const root = v_flex().id("usage").size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(BODY)
+    const root = v_flex().id("usage").relative().overflow_hidden().size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(BODY)
       .track_focus(this.handle)
       .on_key_down((e, cx) => this.key(e, cx))
       .on_size_change((size, cx) => {
@@ -1913,6 +1915,7 @@ export default class Usage extends View {
         const d = { width: size.width / z, height: size.height / z };
         if (!this.dims || Math.abs(d.width - this.dims.width) > 1 || Math.abs(d.height - this.dims.height) > 1) { this.dims = d; cx.notify(); }
       })
+      .child(backdrop(SCENES.cavernLake, lay.W, lay.H, { opacity: 0.50, scrim: "#03050a6e" }))
       .child(this.header(t));
     const body = v_flex().id("usage-body").flex_1().min_h(0).overflow_y_scroll();
     if (this.failed) {

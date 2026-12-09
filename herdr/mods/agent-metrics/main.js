@@ -4,6 +4,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, HoverCard } from "gpui-base";
 import { avatar, animated } from "./avatar.js";
+import { SCENES, backdrop } from "./backdrop.js";
 import { SCOPE_KEY, SCOPES, normDir, inScope } from "./scope.js";
 import { HIGH, detailOf, detailRows, winOf, kindOfApp, isCodex, priced, fmt, moneyOf, costTip, costOf, acctName, acctKey, turnOf, wslPath, turnsLeft, age, normPath, matchSessions } from "./model.js";
 import { spaces, agents, terminals, panes, focused, exec, hc, appHome, home, window, theme, run, shared, setShared, settings, props as blockProps, openOverlay, closeOverlay } from "herdr";
@@ -14,11 +15,14 @@ const FLOW_KEY = "flow.events", FLOW_HEARTBEAT_MS = 15000;
 const RETRY_KEY = "metrics.retry";
 // Per-agent details for the detail dialog (opened from this tab and from the Flow tab): { at, by: { address: detailOf() } }.
 const DETAIL_KEY = "metrics.detail";
+// Active in-process subagents per matched parent terminal: { at, by: { parentAddress: [...] } }.
+const SUBAGENTS_KEY = "metrics.subagents";
+const SOLAR_GOLD = "#ffd93d";
 // What ASK STATUS types into an agent: a short, answerable request.
 const ASK_TEXT = "Summarize in up to 5 lines: what you are doing now, what remains, and whether anything is blocked.";
 
 const DISTRO = null; // was "Ubuntu"; null = Windows Python (no WSL on this machine)
-const REFRESH_MS = 5000;
+const REFRESH_MS = 2500;
 const AUTO_MS = 8000; // play: how long each tab stays before the next
 // Herdr stops an exec after 30s unless told otherwise, and a first read of many long transcripts can pass that.
 const COLLECT_MS = 120000;
@@ -26,7 +30,8 @@ const STUCK_MS = COLLECT_MS + 15000; // a collector run older than this is treat
 const scriptPath = () => wslPath(appHome()) + "/mods/agent-metrics/collect.py";
 
 // Castlevania: SotN auras for agent cards:
-//   - "mana":  MP-refill blue aura (working / waiting on sub-agents)
+//   - "mana":  MP-refill blue aura (working)
+//   - "solar": Golden-yellow Summon/Familiar aura (subagents are working)
 //   - "blood": Dark Metamorphosis crimson aura (completed task / needs your input)
 // Overlay only: no size change, takes no clicks.
 const AURA = {
@@ -36,6 +41,13 @@ const AURA = {
     rim: "#68d4ff44",
     period: 1100,
     sparks: ["#84e2ff", "#dcfbff", "#46a6ff"],
+  },
+  solar: {
+    ramp: ["#423004", "#7a5808", "#b8860b", "#e6b422", "#ffd93d", "#fff6b0", "#ffd93d", "#e6b422", "#b8860b", "#7a5808"],
+    wash: "#f5c51822",
+    rim: "#ffe0664c",
+    period: 950,
+    sparks: ["#ffd93d", "#fff6b0", "#e6b422"],
   },
   blood: {
     ramp: ["#300409", "#5e0913", "#9c101d", "#d91c2c", "#ff4757", "#ffc2c8", "#ff4757", "#d91c2c", "#9c101d", "#5e0913"],
@@ -90,6 +102,7 @@ export default class AgentMetrics extends View {
     this.created = {};     // terminal address -> created_ms (never changes)
     this.fgCwd = {};       // agy terminal address -> the folder agy itself runs in (the shell's folder can differ)
     this.width = 300;
+    this.height = 960;
     this.busy = false;
     this.tick = 0; this.anim = false;
     this.auto = false; this.autoAt = 0; // play/pause: rotate the tabs
@@ -97,6 +110,7 @@ export default class AgentMetrics extends View {
     this.view = "total"; // "total" = whole session (default), "turn" = last turn, "cost" = session cost
     // Avatars step through their frames only while some agent is active (each tick redraws the window).
     cx.timer.every(130, (cx) => { if (this.anim) { this.tick++; cx.notify(); } });
+    cx.timer.every(SCENES.cavernGothic.ms, (cx) => cx.notify());
     cx.timer.every(1000, (cx) => {
       const rt = shared(RETRY_KEY);
       if (typeof rt === "number" && rt > (this.retryAt ?? 0)) { this.retryAt = rt; this.busy = false; this.refresh(cx); }
@@ -147,6 +161,7 @@ export default class AgentMetrics extends View {
         this.error = null;
         this.publishFlow();
         this.publishDetail();
+        this.publishSubagents();
       } catch (e) {
         this.error = String(e?.message ?? e);
         // The Flow tab says the feed is down (it draws no sends meanwhile).
@@ -175,6 +190,20 @@ export default class AgentMetrics extends View {
     if (sig === this.detailSig) return;
     this.detailSig = sig;
     setShared(DETAIL_KEY, { at: Date.now(), by });
+  }
+
+  // Publishes active in-process subagents (agy / Claude Code) per matched parent terminal
+  // so Flow and the left Agents sidebar can display them and trigger the yellow parent aura.
+  publishSubagents() {
+    const by = {};
+    for (const [addr, s] of Object.entries(this.match(this.allNodes()))) {
+      const subs = Array.isArray(s?.subagent_list) ? s.subagent_list.filter((x) => x && (x.status === "working" || x.status === "blocked")) : [];
+      if (subs.length) by[addr] = subs;
+    }
+    const sig = JSON.stringify(by);
+    if (sig === this.subSig) return;
+    this.subSig = sig;
+    setShared(SUBAGENTS_KEY, { at: Date.now(), by });
   }
 
   // Publishes the collector's events (contract: id, seq, ts, from, from_name, to, to_session, kind, summary)
@@ -208,7 +237,7 @@ export default class AgentMetrics extends View {
   }
 
   // Brutalist summary: big mono numbers, thick borders, solid blocks. Turns red and blinks when someone is needed.
-  hero(t, { space, rows, loading, tips, headline, totalTok, totalUsd, totalEst, cachePct, ctxPct, cfg, needs, waiting, accounts }) {
+  hero(t, { space, rows, loading, tips, headline, totalTok, totalUsd, totalEst, cachePct, ctxPct, cfg, needs, waiting, subBusy, accounts }) {
     const MONO = "JetBrains Mono";
     // Agent-kind tag: Claude's brand orange, muted; a cool light silver for Codex (the palette's #adc1cc).
     const KIND_CLAUDE = "#c9744f", KIND_CODEX = "#adc1cc", KIND_AGY = "#8ea4d2";
@@ -243,7 +272,8 @@ export default class AgentMetrics extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(11).font_family(MONO).font_black().text_color(fg)
           .when(loading, (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1200 })).child(headline))
         .when(hot, (el) => el.child(div().px(6).bg(fg).text_size(11).font_family(MONO).font_black().text_color(bg).loop("opacity", { from: 0.25, to: 1, period: 650 }).child(`${needs} NEEDS YOU`)))
-        .when(!hot && waiting > 0, (el) => el.child(div().px(6).border(2).border_color(fg).text_size(11).font_family(MONO).font_black().text_color(fg).loop("opacity", { from: 0.4, to: 1, period: 1500 }).child(`${waiting} WAITING`))))
+        .when(!hot && subBusy > 0, (el) => el.child(div().px(6).bg(SOLAR_GOLD).text_size(11).font_family(MONO).font_black().text_color(fg).loop("opacity", { from: 0.45, to: 1, period: 950 }).child(`${subBusy} SUBAGENT${subBusy === 1 ? "" : "S"}`)))
+        .when(!hot && !subBusy && waiting > 0, (el) => el.child(div().px(6).border(2).border_color(fg).text_size(11).font_family(MONO).font_black().text_color(fg).loop("opacity", { from: 0.4, to: 1, period: 1500 }).child(`${waiting} WAITING`))))
       .child(h_flex().px(10).pt(6).pb(2).gap(6)
         .children([["total", "SESSION"], ["turn", "LAST TURN"], ["cost", "COST"]].map(([k, label]) => {
           const on = this.view === k;
@@ -368,10 +398,16 @@ export default class AgentMetrics extends View {
     }
     const sess = this.match(list);
 
-    const rows = list.map((a) => {
-      const kids = all.filter((x) => x.parent === a.address && x.state === "live" && (x.status === "working" || x.status === "blocked"));
-      const state = a.status === "blocked" ? "blocked" : kids.length > 0 ? "waiting" : a.status;
+    // Expand active in-process subagents (agy / Claude Code) directly beneath their parent card.
+    const rows = [];
+    for (const a of list) {
       const s = sess[a.address];
+      const inProcKids = Array.isArray(s?.subagent_list)
+        ? s.subagent_list.filter((x) => x && (x.status === "working" || x.status === "blocked"))
+        : [];
+      const termKids = all.filter((x) => x.parent === a.address && x.state === "live" && (x.status === "working" || x.status === "blocked"));
+      const kids = [...termKids, ...inProcKids];
+      const state = a.status === "blocked" ? "blocked" : kids.length > 0 ? "subagents" : a.status;
       const u = this.view === "turn" ? turnOf(s) : s;
       const kind = s?.agent ?? kindOfApp(agents().find((x) => x.address === a.address)?.app);
       // Cost only in the COST tab. Codex runs on a ChatGPT plan: no price table applies (its card shows plan use).
@@ -379,12 +415,31 @@ export default class AgentMetrics extends View {
       // A terminal named after its shell or path (agy sets no title) is shown by its session's title instead.
       const shellName = /^[a-z]:[^a-z0-9 ]|\.exe$/i.test(a.name ?? "") || /^([/~]|(zsh|bash|fish|sh|pwsh|powershell)$)/i.test((a.name ?? "").trim());
       const name = s?.title && shellName ? s.title : a.name;
-      return { a, name, kids, state, s, u, usd, est, kind };
-    });
+      rows.push({ a, name, kids, state, s, u, usd, est, kind });
+      for (let si = 0; si < inProcKids.length; si++) {
+        const sub = inProcKids[si];
+        const subAddr = `${a.address}:sub:${String(sub.id ?? si).slice(0, 8)}`;
+        const subSession = (sub.in || sub.out || sub.cache_read || sub.ctx)
+          ? { agent: kind, in: sub.in ?? 0, out: sub.out ?? 0, cache_read: sub.cache_read ?? 0, cache_write: 0, ctx: sub.ctx ?? 0, window: sub.window ?? s?.window, model: sub.model ?? s?.model, mtime: sub.mtime, base: 0, hist: [], by_model: {} }
+          : null;
+        rows.push({
+          a: { address: subAddr, parent: a.address, inProcess: true, sub, lastSub: si === inProcKids.length - 1, status: sub.status, focused: false, depth: a.depth + 1, name: sub.name || "subagent" },
+          name: sub.title && sub.title !== sub.name ? `${sub.name} · ${sub.title}` : (sub.name || "subagent"),
+          kids: [],
+          state: sub.status === "blocked" ? "blocked" : "working",
+          s: subSession,
+          u: subSession,
+          usd: 0,
+          est: false,
+          kind,
+        });
+      }
+    }
 
-    // Accounts in this space, from each agent's own session; most used first.
+    // Accounts and aggregate totals use only non-inProcess rows (subagent usage is already folded into parent).
+    const topRows = rows.filter((r) => !r.a.inProcess);
     const tally = new Map();
-    for (const r of rows) {
+    for (const r of topRows) {
       const k = acctKey(r.s?.account);
       const e = tally.get(k) ?? { name: k === "?" ? "?" : k, org: r.s?.account?.org ?? null, n: 0 };
       e.n++; tally.set(k, e);
@@ -392,21 +447,22 @@ export default class AgentMetrics extends View {
     const accounts = [...tally.values()].sort((x, y) => y.n - x.n);
     const mainAcct = accounts[0]?.name;
     this.anim = rows.some((r) => animated(r.state) || r.state === "done");
-    const totalUsd = rows.reduce((x, r) => x + r.usd, 0), totalEst = rows.some((r) => r.est);
-    const totalTok = rows.reduce((x, r) => x + (r.u ? r.u.in + r.u.out + r.u.cache_write : 0), 0);
+    const totalUsd = topRows.reduce((x, r) => x + r.usd, 0), totalEst = topRows.some((r) => r.est);
+    const totalTok = topRows.reduce((x, r) => x + (r.u ? r.u.in + r.u.out + r.u.cache_write : 0), 0);
     // Space-wide cache hit (same formula as a card) and the fullest context among its agents.
-    const cs = rows.filter((r) => r.s);
+    const cs = topRows.filter((r) => r.s);
     const cachePct = Math.round((cs.reduce((x, r) => x + r.u.cache_read, 0) / Math.max(1, cs.reduce((x, r) => x + r.u.in + r.u.cache_read + r.u.cache_write, 0))) * 100);
     const ctxPct = cs.reduce((x, r) => Math.max(x, r.s.ctx / winOf(r.s)), 0);
     // What the space's folders have configured: the union over its agents, so a shared user setting counts once.
     const names = (k) => [...new Set(cs.flatMap((r) => r.s.config?.[k] ?? []))];
     const cfg = { plugins: names("plugins").length, mcp: names("mcp").length, hooks: names("hooks").length };
     const needs = rows.filter((r) => r.state === "blocked").length;
+    const subBusy = topRows.reduce((x, r) => x + (r.state === "subagents" ? r.kids.length : 0), 0);
     const waiting = rows.filter((r) => r.state === "waiting").length;
 
     // Honest numbers: nothing is zero until the collector has answered once; a failed read keeps the last data.
     const loading = !this.data && !this.error;
-    const color = { blocked: t.blocked, waiting: t.accent, working: t.working, done: t.done, idle: t.dim };
+    const color = { blocked: t.blocked, subagents: SOLAR_GOLD, waiting: t.accent, working: t.working, done: t.done, idle: t.dim };
     // Brutalist rows: square blocks, 2px borders, mono caps, a solid status stamp, a chunky segmented bar.
     const MONO = "JetBrains Mono";
     // Agent-kind tag: Claude's brand orange, muted; a cool light silver for Codex (the palette's #adc1cc); a dusty blue for agy.
@@ -414,14 +470,17 @@ export default class AgentMetrics extends View {
     const KIND_C = { claude: KIND_CLAUDE, codex: KIND_CODEX, agy: KIND_AGY }, KIND_N = { claude: "Claude Code", codex: "Codex", agy: "Antigravity CLI" };
     const ACCT = "#7f8f9a"; // account tag: a cool, dim slate between the palette's #7a8076 and #95a7a7
     const label = (r) => r.state === "blocked" ? "NEEDS YOU"
+      : r.state === "subagents" ? `SUBAGENTS ${r.kids.length}`
       : r.state === "waiting" ? `WAITING ${r.kids.length}`
       : r.state.toUpperCase();
 
     const stamp = (r) => {
-      const c = color[r.state] ?? t.dim, solid = r.state === "blocked" || r.state === "waiting" || r.state === "working";
+      const c = color[r.state] ?? t.dim, solid = r.state === "blocked" || r.state === "subagents" || r.state === "waiting" || r.state === "working";
+      const fgC = r.state === "subagents" ? "#0a1312" : (solid ? (t.accent_foreground ?? t.background) : c);
       const el = div().flex_none().px(6).h(18).flex().items_center().text_size(10.5).font_family(MONO).font_black()
-        .border(2).border_color(c).bg(solid ? c : "#00000000").text_color(solid ? (t.accent_foreground ?? t.background) : c).child(label(r));
+        .border(2).border_color(c).bg(solid ? c : "#00000000").text_color(fgC).child(label(r));
       if (r.state === "blocked") return el.loop("opacity", { from: 0.2, to: 1, period: 650 });
+      if (r.state === "subagents") return el.loop("opacity", { from: 0.55, to: 1, period: 950 });
       if (r.state === "waiting") return el.loop("opacity", { from: 0.45, to: 1, period: 1500 });
       return el;
     };
@@ -484,12 +543,15 @@ export default class AgentMetrics extends View {
       const planPct = plan?.used != null ? Math.round(plan.used) : null;
       const left = turnsLeft(s);
       const cache = s ? Math.round((r.u.cache_read / Math.max(1, r.u.in + r.u.cache_read + r.u.cache_write)) * 100) : 0;
-      const active = r.state === "working" || r.state === "blocked" || r.state === "waiting";
+      const active = r.state === "working" || r.state === "blocked" || r.state === "waiting" || r.state === "subagents";
       // Aura: Dark Metamorphosis crimson when waiting for input (blocked) or completed (done);
-      // MP-refill blue while working or waiting on sub-agents.
+      // Golden-yellow solar aura while subagents are working; MP-refill blue while working alone.
       const working = r.state === "working" || r.state === "waiting" || r.a.status === "working";
-      const aura = (r.state === "blocked" || r.state === "done") ? "blood" : working ? "mana" : null;
-      return h_flex().id(`m-${r.a.address}`).w_full().ml(r.a.depth * 12).relative()
+      const aura = (r.state === "blocked" || r.state === "done") ? "blood" : r.state === "subagents" ? "solar" : working ? "mana" : null;
+      const focusTarget = r.a.inProcess ? r.a.parent : r.a.address;
+      const card = h_flex().id(`m-${r.a.address}`).relative()
+        .when(r.a.depth === 0, (e) => e.w_full().flex_none())
+        .when(r.a.depth > 0, (e) => e.flex_1().min_w(0))
         .border(2).border_color(aura ? "#00000000" : t.border).bg(hot ? c + "26" : t.surface)
         .child(v_flex().flex_none().self_stretch().w(r.a.depth > 0 ? 46 : 60).pl(2).items_center().pb(4).bg(t.chrome).border_r(2).border_color(hot ? c : t.border).relative()
           .when(Boolean(aura), (el) => el.child(auraSparks(this.tick, aura)))
@@ -504,25 +566,26 @@ export default class AgentMetrics extends View {
           // terminal code (hc address), pinned to the bottom of the avatar column
           // click: open (focus) this agent's terminal; sub-agents without a pane get one
           .child(div().id(`term-${r.a.address}`).flex_none().px(3).cursor_pointer()
-            .text_size(r.a.depth > 0 ? 9 : 10).font_family(MONO).font_bold().text_color(hot ? c : t.muted)
+            .text_size(r.a.depth > 0 ? 8.5 : 10).font_family(MONO).font_bold().text_color(r.a.inProcess ? SOLAR_GOLD : (hot ? c : t.muted))
             .hover((s) => s.text_color(t.accent).underline())
-            .tooltip(`Open terminal ${r.a.address}`)
+            .tooltip(r.a.inProcess ? `Focus parent ${focusTarget}` : `Open terminal ${r.a.address}`)
             .on_click((_e, cx) => {
               cx.stop_propagation();
-              try { run("agent.focus", { terminal: r.a.address }); }
+              try { run("agent.focus", { terminal: focusTarget }); }
               catch (e) { this.error = String(e?.message ?? e); cx.notify(); }
             })
-            .child(r.a.address)))
+            .child(r.a.inProcess ? "SUB" : r.a.address)))
         .child(v_flex().flex_1().min_w(0).p(8).gap(6)
           .child(h_flex().gap(8).items_center()
             .child(div().id(`nm-${r.a.address}`).flex_1().min_w(0).truncate().cursor_pointer().text_size(r.a.depth > 0 ? 11 : 12).font_family(MONO).font_black().text_color(r.a.focused ? t.accent : ink)
-              .hover((s) => s.text_color(t.accent).underline()).tooltip("Details")
-              .on_click((_e, cx) => { cx.stop_propagation(); openDetail(r.a.address); })
+              .hover((s) => s.text_color(t.accent).underline()).tooltip(r.a.inProcess ? "Subagent (click to open parent details)" : "Details")
+              .on_click((_e, cx) => { cx.stop_propagation(); openDetail(focusTarget); })
               .child(r.name.toUpperCase()))
             .child(stamp(r)))
-          .child(s ? bar(r) : div().h(5).border(2).border_color(t.border))
+          .when(!r.a.inProcess || Boolean(s), (el) => el.child(s ? bar(r) : div().h(5).border(2).border_color(t.border)))
           .child(h_flex().gap(8).items_baseline().text_size(11).font_family(MONO).text_color(t.muted)
-            .when(!s, (el) => el.child(div().font_bold().text_color(ink).when(loading, (e) => e.loop("opacity", { from: 0.35, to: 1, period: 1200 })).child(loading ? "READING…" : "NO DATA")))
+            .when(!s && !r.a.inProcess, (el) => el.child(div().font_bold().text_color(ink).when(loading, (e) => e.loop("opacity", { from: 0.35, to: 1, period: 1200 })).child(loading ? "READING…" : "NO DATA")))
+            .when(!s && r.a.inProcess, (el) => el.child(div().font_bold().text_color(SOLAR_GOLD).child(r.a.sub?.steps ? `${r.a.sub.steps} STEPS` : "RUNNING")))
             .when(Boolean(s), (el) => {
               // Narrow panels: context and the right-hand figure always show; the secondary items give way first,
               // elapsed time, then turns left, then cache (estimated mono widths against the room).
@@ -532,7 +595,7 @@ export default class AgentMetrics extends View {
                 left !== null && { txt: `~${left > 99 ? "99+" : left}T`, el: div().flex_none().text_color(left <= 10 ? "#b09270" : t.muted).font_bold().child(`~${left > 99 ? "99+" : left}T`) },
                 s.mtime && { txt: age(Date.now() - s.mtime), el: div().flex_none().child(age(Date.now() - s.mtime)) },
               ].filter(Boolean);
-              const room = this.width / (settings()?.zoom || 1) - 16 - r.a.depth * 12 - 4 - (r.a.depth > 0 ? 46 : 60) - 16;
+              const room = this.width / (settings()?.zoom || 1) - 16 - r.a.depth * 14 - 4 - (r.a.depth > 0 ? 46 : 60) - 16;
               const wOf = (txt, size) => String(txt).length * size * 0.62;
               let used = wOf(ctxTxt, 11) + wOf(rightTxt, 15) + 8;
               const keep = extras.filter((x) => { used += 8 + wOf(x.txt, 11); return used <= room; });
@@ -548,25 +611,33 @@ export default class AgentMetrics extends View {
           .when(Boolean(s?.tool) && active, (el) => el.child(div().truncate().text_size(10.5).font_family(MONO).text_color(hot ? c : t.dim).child(`▸ ${s.tool}`)))
           // Bottom row: the account (only when it is not the main one), small and dim on the left, cut
           // with an ellipsis before it can push the buttons; the buttons stay right-aligned.
-          .child(h_flex().items_center().gap(6)
+          .when(!r.a.inProcess, (el) => el.child(h_flex().items_center().gap(6)
             .child(div().flex_1().min_w(0)
-              .when(accounts.length > 1 && acctKey(s?.account) !== mainAcct, (el) => el.child(
+              .when(accounts.length > 1 && acctKey(s?.account) !== mainAcct, (e) => e.child(
                 div().id(`acct-${r.a.address}`).truncate().text_size(9.5).font_family(MONO).font_bold().text_color(ACCT)
                   .tooltip(`Account: ${acctName(s?.account) ?? "?"}`)
                   .child(`@${(acctName(s?.account) ?? "?").split("@").pop().split(".")[0].toUpperCase()}`))))
-            .child(compactBtn(r)).child(clearBtn(r))))
+            .child(compactBtn(r)).child(clearBtn(r)))))
         // Last child: drawn over the avatar column and the content, so all four edges show.
         .when(Boolean(aura), (el) => el.child(agentAura(this.tick, aura)));
+
+      if (r.a.depth === 0) return card;
+      // Indented child card connected visually to its parent with a golden-yellow L-branch connector.
+      return h_flex().id(`mw-${r.a.address}`).w_full().flex_none().items_stretch()
+        .child(div().flex_none().w(r.a.depth * 14).relative()
+          .child(div().absolute().left(6).top(-8).w(2).bg("#e6b422").when(r.a.lastSub, (e) => e.h(38)).when(!r.a.lastSub, (e) => e.bottom(0)))
+          .child(div().absolute().left(6).top(28).w(r.a.depth * 14 - 6).h(2).bg("#e6b422")))
+        .child(card);
     };
 
     // Headline, and what each hover card lists (nothing until the first read: no empty cards).
-    const working = rows.filter((r) => r.state === "working").length;
-    const headline = loading ? "READING…" : this.error && !this.data ? "READ FAILED" : rows.length === 0 ? "NO AGENTS" : working > 0 ? `${working} WORKING` : "ALL IDLE";
+    const working = topRows.filter((r) => r.state === "working" || r.state === "subagents").length;
+    const headline = loading ? "READING…" : this.error && !this.data ? "READ FAILED" : topRows.length === 0 ? "NO AGENTS" : subBusy > 0 ? `${subBusy} SUBAGENT${subBusy === 1 ? "" : "S"} ACTIVE` : working > 0 ? `${working} WORKING` : "ALL IDLE";
     const nm = (r) => r.name.toUpperCase();
     const tokOf = (r) => (r.u ? r.u.in + r.u.out + r.u.cache_write : 0);
     const costView = this.view === "cost";
     const tips = loading ? {} : {
-      figure: rows.filter((r) => r.s && !(costView && !priced(r.s))).sort((x, y) => (costView ? y.usd - x.usd : tokOf(y) - tokOf(x)))
+      figure: topRows.filter((r) => r.s && !(costView && !priced(r.s))).sort((x, y) => (costView ? y.usd - x.usd : tokOf(y) - tokOf(x)))
         .map((r) => [nm(r), costView ? moneyOf(r.usd, r.est) : fmt(tokOf(r))]),
       agents: rows.map((r) => [nm(r), label(r)]),
       cache: cs.map((r) => [nm(r), `${Math.round((r.u.cache_read / Math.max(1, r.u.in + r.u.cache_read + r.u.cache_write)) * 100)}%`]),
@@ -575,9 +646,15 @@ export default class AgentMetrics extends View {
       plugins: names("plugins").map((n) => [n, ""]), mcp: names("mcp").map((n) => [n, ""]), hooks: names("hooks").map((n) => [n, ""]),
     };
 
-    return v_flex().id("metrics-root").size_full().bg(t.chrome).overflow_hidden()
-      .on_size_change((size, cx) => { if (Math.abs(size.width - this.width) > 1) { this.width = size.width; cx.notify(); } })
-      .child(this.hero(t, { space, rows, loading, tips, headline, totalTok, totalUsd, totalEst, cachePct, ctxPct, cfg, needs, waiting, accounts }))
+    const z = settings()?.zoom || 1;
+    return v_flex().id("metrics-root").relative().size_full().bg(t.chrome).overflow_hidden()
+      .on_size_change((size, cx) => {
+        if (Math.abs(size.width - this.width) > 1 || Math.abs(size.height - this.height) > 1) {
+          this.width = size.width; this.height = size.height; cx.notify();
+        }
+      })
+      .child(backdrop(SCENES.cavernGothic, this.width / z, this.height / z, { opacity: 0.56, scrim: "#03050a52" }))
+      .child(this.hero(t, { space, rows: topRows, loading, tips, headline, totalTok, totalUsd, totalEst, cachePct, ctxPct, cfg, needs, waiting, subBusy, accounts }))
       .child(v_flex().id("metrics-list").flex_1().min_h(0).px(8).pb(8).gap(8).overflow_y_scrollbar()
         // A failed read: say so beside the data that is still shown, and retry on the next refresh (or now).
         .when(Boolean(this.error), (el) => el.child(h_flex().flex_none().id("metrics-error").items_center().gap(8).px(8).py(5)

@@ -1,5 +1,6 @@
 // How the Flow tab marks active agents: Castlevania SotN auras and avatars.
-//   - "mana":  MP-refill blue aura (working / waiting on sub-agents)
+//   - "mana":  MP-refill blue aura (working)
+//   - "solar": Golden-yellow Summon/Familiar aura (subagents are working)
 //   - "blood": Dark Metamorphosis crimson aura (completed task / needs your input)
 //   "A": native sliding aura strips (.loop); "B": stepped facets.
 import { div } from "gpui-kit";
@@ -16,6 +17,13 @@ const AURA = {
     rim: "#68d4ff44",
     slideMs: 1400,
     pulseMs: 1100,
+  },
+  solar: {
+    ramp: ["#423004", "#7a5808", "#b8860b", "#e6b422", "#ffd93d", "#fff6b0", "#ffd93d", "#e6b422", "#b8860b", "#7a5808"],
+    wash: "#f5c51822",
+    rim: "#ffe0664c",
+    slideMs: 1200,
+    pulseMs: 950,
   },
   blood: {
     ramp: ["#300409", "#5e0913", "#9c101d", "#d91c2c", "#ff4757", "#ffc2c8", "#ff4757", "#d91c2c", "#9c101d", "#5e0913"],
