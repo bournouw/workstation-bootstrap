@@ -8,7 +8,7 @@ The skill splits the work: scripts do what is the same in every account (collect
 
 - Python 3.9+ (standard library only)
 - AWS CLI v2 and/or Azure CLI, signed in with a read-only identity
-- An agent that loads skills (for example Claude Code: copy this folder to `~/.claude/skills/cloud-audit`)
+- An agent that loads skills (the repo's `install.sh` / `install.ps1` links `skills/*` into `~/.claude/skills/` and `~/.agents/skills/`)
 
 ## Access to set up first
 
@@ -59,5 +59,11 @@ The evidence directory and the report describe live weaknesses. Treat them as se
 - The findings are candidates until a reviewer confirms them against the evidence. This is an aid to an audit, not a certification.
 
 ## Tests
+
+Unit tests cover secret redaction, CLI read-only guards, timestamp math, and the offline Azure fixture pipeline:
+
+```bash
+python3 -m unittest discover -s scripts -p "test_*.py" -v
+```
 
 `evals/` holds three cases in the layout `claude plugin eval` reads. `reviews-collected-azure-evidence` runs offline against the fixture. The other two name example AWS profiles (`acme-dev-ro`, `acme-prod-admin`); substitute real ones to run them.

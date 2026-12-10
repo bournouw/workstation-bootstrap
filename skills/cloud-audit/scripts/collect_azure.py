@@ -12,7 +12,7 @@ Layout: raw/tenant/*.json (subscriptions, management groups, Entra ID),
 raw/<subscription-id>/*.json, detail/<subscription-id>/..., collect-log.json.
 Entra calls go to Microsoft Graph through `az rest --method get`.
 """
-import argparse, json, re, subprocess, sys, time
+import argparse, json, re, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -23,6 +23,7 @@ from scrub import scrub  # noqa: E402
 VERBS = {'list', 'show', 'summarize'}
 DENY = {'keys', 'key', 'secret', 'secrets', 'credential', 'credentials', 'appsettings', 'connection', 'publishing',
         'sas', 'token', 'password', 'download', 'export', 'invoke', 'run', 'command', 'ssh', 'exec', 'logs'}
+ALLOWED_REST_PREFIXES = ('https://graph.microsoft.com/', 'https://management.azure.com/')
 LOG = []
 GRAPH = 'https://graph.microsoft.com/v1.0'
 ENTRA = {
@@ -43,23 +44,46 @@ ENTRA = {
 def guard(args):
     positional = []
     for a in args:
-        if a.startswith('-'):
+        if str(a).startswith('-'):
             break
-        positional.append(a)
+        positional.append(str(a))
     words = set(re.split(r'[\s\-]+', ' '.join(positional)))
     if positional[:1] == ['rest']:
-        return '--method' in args and args[args.index('--method') + 1].lower() == 'get'
+        methods, urls = [], []
+        i = 1
+        while i < len(args):
+            tok = str(args[i])
+            if tok in ('--method', '-m'):
+                if i + 1 >= len(args):
+                    return False
+                methods.append(str(args[i + 1]).lower())
+                i += 2
+            elif tok.startswith('--method=') or tok.startswith('-m='):
+                methods.append(tok.split('=', 1)[1].lower())
+                i += 1
+            elif tok in ('--url', '-u', '--uri'):
+                if i + 1 >= len(args):
+                    return False
+                urls.append(str(args[i + 1]))
+                i += 2
+            elif tok.startswith(('--url=', '-u=', '--uri=')):
+                urls.append(tok.split('=', 1)[1])
+                i += 1
+            else:
+                i += 1
+        return bool(methods) and all(m == 'get' for m in methods) and bool(urls) and all(u.startswith(ALLOWED_REST_PREFIXES) for u in urls)
     return bool(positional) and positional[-1] in VERBS and not (words & DENY)
 
 
 def az(args, sub=None, timeout=300):
     if not guard(args):
         return {"_blocked": "refused: not a read-only metadata call"}
-    cmd = ['az'] + list(args) + ['-o', 'json', '--only-show-errors']
+    exe = shutil.which('az') or 'az'
+    cmd = [exe] + [str(a) for a in args] + ['-o', 'json', '--only-show-errors']
     if sub:
         cmd += ['--subscription', sub]
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return {"_error": "timeout"}
     if p.returncode != 0:
@@ -75,14 +99,14 @@ def az(args, sub=None, timeout=300):
 
 def save(path, data, call=None):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(scrub(data), indent=1, default=str))
+    path.write_text(json.dumps(scrub(data), indent=1, default=str), encoding='utf-8')
     if isinstance(data, dict) and ('_error' in data or '_blocked' in data):
         LOG.append({"file": str(path), "call": call, "problem": data.get('_error') or data.get('_blocked')})
 
 
 def load(path):
     try:
-        d = json.loads(Path(path).read_text())
+        d = json.loads(Path(path).read_text(encoding='utf-8'))
         return [] if isinstance(d, dict) and ('_error' in d or '_blocked' in d) else d
     except Exception:
         return []
@@ -113,7 +137,7 @@ def graph(path):
 
 def manifest(name):
     out = []
-    for line in (HERE / 'manifests' / name).read_text().splitlines():
+    for line in (HERE / 'manifests' / name).read_text(encoding='utf-8').splitlines():
         line = line.strip()
         if line and not line.startswith('#') and '|' in line:
             n, c = line.split('|', 1)
@@ -131,33 +155,45 @@ def subscription_detail(pool, sub, raw, d):
     J = lambda path, args: jobs.append((path, args))
     for kv in rows(load(raw / 'keyvaults.json')):
         J(d / 'keyvault' / f"{kv['name']}.json", ['keyvault', 'show', '--name', kv['name']])
-        J(d / 'keyvault' / f"diag-{kv['name']}.json", ['monitor', 'diagnostic-settings', 'list', '--resource', kv['id']])
+        if kv.get('id'):
+            J(d / 'keyvault' / f"diag-{kv['name']}.json", ['monitor', 'diagnostic-settings', 'list', '--resource', kv['id']])
     for s in rows(load(raw / 'sql-servers.json')):
-        n, rg = s['name'], s.get('resourceGroup') or rg_of(s['id'])
+        n, rg = s['name'], s.get('resourceGroup') or rg_of(s.get('id'))
+        if not rg:
+            continue
         J(d / 'sql' / f"firewall-{n}.json", ['sql', 'server', 'firewall-rule', 'list', '--server', n, '--resource-group', rg])
         J(d / 'sql' / f"audit-{n}.json", ['sql', 'server', 'audit-policy', 'show', '--name', n, '--resource-group', rg])
         J(d / 'sql' / f"ad-admin-{n}.json", ['sql', 'server', 'ad-admin', 'list', '--server', n, '--resource-group', rg])
         J(d / 'sql' / f"databases-{n}.json", ['sql', 'db', 'list', '--server', n, '--resource-group', rg])
     for kind in ('postgres', 'mysql'):
         for s in rows(load(raw / f"{kind}-flex.json")):
-            n, rg = s['name'], s.get('resourceGroup') or rg_of(s['id'])
-            J(d / kind / f"firewall-{n}.json", [kind, 'flexible-server', 'firewall-rule', 'list', '--name', n, '--resource-group', rg])
+            n, rg = s['name'], s.get('resourceGroup') or rg_of(s.get('id'))
+            if rg:
+                J(d / kind / f"firewall-{n}.json", [kind, 'flexible-server', 'firewall-rule', 'list', '--name', n, '--resource-group', rg])
     for kind, file in (('webapp', 'webapps'), ('functionapp', 'functionapps')):
         for a in rows(load(raw / f"{file}.json")):
-            J(d / kind / f"config-{a['name']}.json", [kind, 'config', 'show', '--ids', a['id']])
+            if a.get('id'):
+                J(d / kind / f"config-{a['name']}.json", [kind, 'config', 'show', '--ids', a['id']])
     for sa in rows(load(raw / 'storage-accounts.json')):
-        n, rg = sa['name'], sa.get('resourceGroup') or rg_of(sa['id'])
+        n, rg = sa['name'], sa.get('resourceGroup') or rg_of(sa.get('id'))
+        if not rg:
+            continue
         J(d / 'storage' / f"blob-{n}.json", ['storage', 'account', 'blob-service-properties', 'show', '--account-name', n, '--resource-group', rg])
         J(d / 'storage' / f"containers-{n}.json", ['storage', 'container-rm', 'list', '--storage-account', n, '--resource-group', rg])
     for v in rows(load(raw / 'backup-vaults.json')):
-        n, rg = v['name'], v.get('resourceGroup') or rg_of(v['id'])
+        n, rg = v['name'], v.get('resourceGroup') or rg_of(v.get('id'))
+        if not rg:
+            continue
         J(d / 'backup' / f"items-{n}.json", ['backup', 'item', 'list', '--vault-name', n, '--resource-group', rg])
         J(d / 'backup' / f"properties-{n}.json", ['backup', 'vault', 'backup-properties', 'show', '--name', n, '--resource-group', rg])
     for z in rows(load(raw / 'dns-zones.json')):
-        n, rg = z['name'], z.get('resourceGroup') or rg_of(z['id'])
-        J(d / 'dns' / f"records-{n}.json", ['network', 'dns', 'record-set', 'list', '--zone-name', n, '--resource-group', rg])
+        n, rg = z['name'], z.get('resourceGroup') or rg_of(z.get('id'))
+        if rg:
+            J(d / 'dns' / f"records-{n}.json", ['network', 'dns', 'record-set', 'list', '--zone-name', n, '--resource-group', rg])
     for w in rows(load(raw / 'network-watchers.json')):
-        J(d / 'network' / f"flow-logs-{w.get('location')}.json", ['network', 'watcher', 'flow-log', 'list', '--location', w.get('location')])
+        loc = w.get('location')
+        if loc:
+            J(d / 'network' / f"flow-logs-{loc}.json", ['network', 'watcher', 'flow-log', 'list', '--location', loc])
     generic = ('microsoft.network/virtualnetworkgateways', 'microsoft.network/connections', 'microsoft.network/azurefirewalls',
                'microsoft.network/bastionhosts', 'microsoft.network/natgateways', 'microsoft.network/frontdoors',
                'microsoft.network/expressroutecircuits', 'microsoft.network/localnetworkgateways')
@@ -200,7 +236,7 @@ def main():
     meta = {"provider": "azure", "account": who.get('tenantId'), "identity": (who.get('user') or {}).get('name'),
             "started": started, "finished": time.strftime('%Y-%m-%dT%H:%M:%S%z'),
             "subscriptions": [{"id": s['id'], "name": s['name']} for s in subs], "problems": LOG}
-    (out / 'collect-log.json').write_text(json.dumps(meta, indent=1))
+    (out / 'collect-log.json').write_text(json.dumps(meta, indent=1), encoding='utf-8')
     print(f"done: {sum(1 for _ in out.rglob('*.json'))} files in {out}; {len(LOG)} calls failed or were denied (see collect-log.json)")
 
 

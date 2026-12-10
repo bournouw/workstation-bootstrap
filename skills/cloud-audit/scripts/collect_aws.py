@@ -17,7 +17,7 @@ goes through scrub() before it is written. Failures are recorded, not hidden:
 collect-log.json lists each call that errored or was denied, and the report
 must carry those as coverage gaps.
 """
-import argparse, base64, json, re, subprocess, sys, time
+import argparse, base64, json, re, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -30,26 +30,35 @@ SAFE = re.compile(r'^(describe-|list-|get-|lookup-|batch-get-|generate-credentia
 # operations that match SAFE but return data, secrets or credentials
 DENY = re.compile(r'^(get-secret-value|get-parameter|get-parameters.*|get-object.*|get-password-data|'
                   r'get-log-events|get-item|batch-get-item|get-function|get-records|get-query-results|'
-                  r'get-console-output|get-console-screenshot|get-template|get-authorization-token|'
-                  r'get-login-password|get-session-token|get-federation-token|get-cluster-credentials|'
-                  r'get-file|get-blob|get-export|get-sdk|get-shard-iterator|get-random-password)$')
+                  r'get-console-output|get-console-screenshot|get-template|get-template-summary|'
+                  r'get-authorization-token|get-login-password|get-session-token|get-federation-token|'
+                  r'get-cluster-credentials|get-file|get-blob|get-export|get-sdk|get-shard-iterator|'
+                  r'get-random-password|get-command-invocation|get-document|get-connection|get-connections|'
+                  r'get-api-key|get-api-keys|get-download-url-for-layer|get-instance-access-details|'
+                  r'get-relational-database-master-user-password|get-key-pair|get-launch-template-data|'
+                  r'batch-get-projects)$')
 LOG = []
 
 
 def guard(args):
-    op = args[1] if len(args) > 1 else ''
+    if len(args) < 2 or any(str(a).startswith('-') for a in args[:2]):
+        return False
+    if '--include-values' in args:
+        return False
+    op = args[1]
     return bool(SAFE.match(op)) and not DENY.match(op)
 
 
 def aws(args, profile, region=None, timeout=240):
     if not guard(args):
         return {"_blocked": "refused: not a read-only metadata call"}
-    cmd = ['aws'] + list(args) + ['--profile', profile, '--output', 'json', '--no-cli-pager']
+    exe = shutil.which('aws') or 'aws'
+    cmd = [exe] + list(args) + ['--profile', profile, '--output', 'json', '--no-cli-pager']
     if region:
         cmd += ['--region', region]
     t = time.time()
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return {"_error": "timeout"}
     if p.returncode != 0:
@@ -65,14 +74,14 @@ def aws(args, profile, region=None, timeout=240):
 
 def save(path, data, call=None, expected_missing=False):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(scrub(data), indent=1, default=str))
+    path.write_text(json.dumps(scrub(data), indent=1, default=str), encoding='utf-8')
     if isinstance(data, dict) and ('_error' in data or '_blocked' in data) and not expected_missing:
         LOG.append({"file": str(path), "call": call, "problem": data.get('_error') or data.get('_blocked')})
 
 
 def load(path):
     try:
-        d = json.loads(Path(path).read_text())
+        d = json.loads(Path(path).read_text(encoding='utf-8'))
         return {} if isinstance(d, dict) and ('_error' in d or '_blocked' in d) else d
     except Exception:
         return {}
@@ -80,7 +89,7 @@ def load(path):
 
 def manifest(name):
     rows = []
-    for line in (HERE / 'manifests' / name).read_text().splitlines():
+    for line in (HERE / 'manifests' / name).read_text(encoding='utf-8').splitlines():
         line = line.strip()
         if line and not line.startswith('#') and '|' in line:
             n, c = line.split('|', 1)
@@ -124,7 +133,7 @@ def credential_report(profile, out):
         time.sleep(2)
     r = aws(['iam', 'get-credential-report'], profile)
     if 'Content' in r:
-        (out / 'iam-credential-report.csv').write_text(base64.b64decode(r['Content']).decode())
+        (out / 'iam-credential-report.csv').write_text(base64.b64decode(r['Content']).decode('utf-8'), encoding='utf-8')
     else:
         LOG.append({"file": "iam-credential-report.csv", "call": "iam get-credential-report", "problem": r.get('_error')})
 
@@ -132,7 +141,14 @@ def credential_report(profile, out):
 def s3_detail(pool, profile, g, d):
     def one(b):
         n = b['Name']
-        A = lambda *a: opt(aws(['s3api', *a, '--bucket', n], profile))
+        out_path = d / 's3' / f"{n}.json"
+
+        def A(*a):
+            res = opt(aws(['s3api', *a, '--bucket', n], profile))
+            if isinstance(res, dict) and ('_error' in res or '_blocked' in res):
+                LOG.append({"file": str(out_path), "call": f"s3api {' '.join(a)} {n}", "problem": res.get('_error') or res.get('_blocked')})
+            return res
+
         info = {"name": n, "created": b.get('CreationDate'),
                 "location": A('get-bucket-location'), "encryption": A('get-bucket-encryption'),
                 "policy_status": A('get-bucket-policy-status'), "public_access_block": A('get-public-access-block'),
@@ -146,7 +162,7 @@ def s3_detail(pool, profile, g, d):
             except ValueError:
                 pass
         info['policy'] = pol
-        save(d / 's3' / f"{n}.json", info, f"s3api get-bucket-* {n}")
+        save(out_path, info, f"s3api get-bucket-* {n}")
     list(pool.map(one, load(g / 's3-buckets.json').get('Buckets', [])))
     acct = load(g / 'caller.json').get('Account')
     if acct:
@@ -162,7 +178,13 @@ def region_detail(pool, profile, r, raw, d):
 
     for c in load(raw / 'ecs-clusters.json').get('clusterArns', []):
         cn = c.split('/')[-1]
-        svcs = A('ecs', 'list-services', '--cluster', c).get('serviceArns', [])
+        svcs_res = A('ecs', 'list-services', '--cluster', c)
+        if isinstance(svcs_res, dict) and ('_error' in svcs_res or '_blocked' in svcs_res):
+            LOG.append({"file": str(d / 'ecs' / f"services-{cn}-0.json"), "call": f"ecs list-services {cn}",
+                        "problem": svcs_res.get('_error') or svcs_res.get('_blocked')})
+            svcs = []
+        else:
+            svcs = svcs_res.get('serviceArns', [])
         tds = set()
         for i in range(0, len(svcs), 10):
             ds = A('ecs', 'describe-services', '--cluster', c, '--services', *svcs[i:i + 10])
@@ -199,14 +221,13 @@ def region_detail(pool, profile, r, raw, d):
             dk = A('kms', 'describe-key', '--key-id', kid)
             md = dk.get('KeyMetadata', {})
             if md.get('KeyManager') == 'CUSTOMER' and md.get('KeyState') == 'Enabled' and md.get('KeySpec', 'SYMMETRIC_DEFAULT') == 'SYMMETRIC_DEFAULT':
-                dk['Rotation'] = A('kms', 'get-key-rotation-status', '--key-id', kid)
+                rot = A('kms', 'get-key-rotation-status', '--key-id', kid)
+                if isinstance(rot, dict) and ('_error' in rot or '_blocked' in rot):
+                    LOG.append({"file": str(d / 'kms' / f"{kid}.json"), "call": f"kms get-key-rotation-status {kid}",
+                                "problem": rot.get('_error') or rot.get('_blocked')})
+                dk['Rotation'] = rot
             return dk
         J(d / 'kms' / f"{kid}.json", kms, f"kms describe-key {kid}")
-    for t in load(raw / 'cloudtrail-trails.json').get('trailList', []):
-        if t.get('HomeRegion') == r:
-            arn, n = t['TrailARN'], t['Name']
-            J(d / 'cloudtrail' / f"status-{n}.json", lambda arn=arn: A('cloudtrail', 'get-trail-status', '--name', arn), f"cloudtrail get-trail-status {n}")
-            J(d / 'cloudtrail' / f"selectors-{n}.json", lambda arn=arn: A('cloudtrail', 'get-event-selectors', '--trail-name', arn), f"cloudtrail get-event-selectors {n}")
     for det in load(raw / 'guardduty-detectors.json').get('DetectorIds', []):
         J(d / 'guardduty' / f"{det}.json", lambda det=det: A('guardduty', 'get-detector', '--detector-id', det), 'guardduty get-detector')
     for c in load(raw / 'eks-clusters.json').get('clusters', []):
@@ -227,7 +248,15 @@ def region_detail(pool, profile, r, raw, d):
             J(d / 'apigw' / f"v2-{what}-{i}.json", lambda i=i, what=what: A('apigatewayv2', f'get-{what}', '--api-id', i), f"apigatewayv2 get-{what} {i}")
     doms = [x['DomainName'] for x in load(raw / 'opensearch-domains.json').get('DomainNames', [])]
     if doms:
-        J(d / 'opensearch-domains.json', lambda: A('opensearch', 'describe-domains', '--domain-names', *doms[:5]), 'opensearch describe-domains')
+        def opensearch_all(doms=doms):
+            merged = []
+            for i in range(0, len(doms), 5):
+                res = A('opensearch', 'describe-domains', '--domain-names', *doms[i:i + 5])
+                if isinstance(res, dict) and ('_error' in res or '_blocked' in res):
+                    return res
+                merged.extend(res.get('DomainStatusList', []))
+            return {"DomainStatusList": merged}
+        J(d / 'opensearch-domains.json', opensearch_all, 'opensearch describe-domains')
     for p in load(raw / 'cognito-pools.json').get('UserPools', []):
         i = p['Id']
         J(d / 'cognito' / f"{i}.json", lambda i=i: A('cognito-idp', 'describe-user-pool', '--user-pool-id', i), f"cognito-idp describe-user-pool {i}")
@@ -236,6 +265,21 @@ def region_detail(pool, profile, r, raw, d):
         J(d / 'backup' / f"plan-{i}.json", lambda i=i: A('backup', 'get-backup-plan', '--backup-plan-id', i), f"backup get-backup-plan {i}")
         J(d / 'backup' / f"selections-{i}.json", lambda i=i: A('backup', 'list-backup-selections', '--backup-plan-id', i), f"backup list-backup-selections {i}")
 
+    list(pool.map(lambda j: save(j[0], j[1](), j[2]), jobs))
+
+
+def cloudtrail_detail(pool, profile, regions, out):
+    """Collect status and selectors for every trail in its HomeRegion, even if that region has no other workloads."""
+    jobs, seen = [], set()
+    for r in regions:
+        for t in load(out / 'raw' / r / 'cloudtrail-trails.json').get('trailList', []):
+            hr = t.get('HomeRegion')
+            arn, n = t.get('TrailARN'), t.get('Name')
+            if hr == r and arn and arn not in seen:
+                seen.add(arn)
+                d = out / 'detail' / r / 'cloudtrail'
+                jobs.append((d / f"status-{n}.json", lambda arn=arn, r=r: aws(['cloudtrail', 'get-trail-status', '--name', arn], profile, r), f"cloudtrail get-trail-status {n} [{r}]"))
+                jobs.append((d / f"selectors-{n}.json", lambda arn=arn, r=r: aws(['cloudtrail', 'get-event-selectors', '--trail-name', arn], profile, r), f"cloudtrail get-event-selectors {n} [{r}]"))
     list(pool.map(lambda j: save(j[0], j[1](), j[2]), jobs))
 
 
@@ -287,7 +331,13 @@ def main():
     with ThreadPoolExecutor(8) as pool:
         run_manifest(pool, 'aws-global.txt', a.profile, 'us-east-1', g)
         credential_report(a.profile, g)
-        regions = sorted(x['RegionName'] for x in aws(['ec2', 'describe-regions'], a.profile, 'us-east-1').get('Regions', []))
+        reg_res = aws(['ec2', 'describe-regions'], a.profile, 'us-east-1')
+        if isinstance(reg_res, dict) and ('_error' in reg_res or '_blocked' in reg_res):
+            LOG.append({"file": str(g / 'ec2-regions.json'), "call": "ec2 describe-regions [us-east-1]",
+                        "problem": reg_res.get('_error') or reg_res.get('_blocked')})
+            regions = []
+        else:
+            regions = sorted(x['RegionName'] for x in reg_res.get('Regions', []))
         for r in regions:
             run_manifest(pool, 'aws-baseline.txt', a.profile, r, out / 'raw' / r)
         forced = set((a.regions or '').split(',')) - {''}
@@ -298,13 +348,14 @@ def main():
         if not a.skip_detail:
             s3_detail(pool, a.profile, g, out / 'detail' / 'global')
             global_detail(pool, a.profile, g, out / 'detail' / 'global')
+            cloudtrail_detail(pool, a.profile, regions, out)
             for r in active:
                 region_detail(pool, a.profile, r, out / 'raw' / r, out / 'detail' / r)
 
     meta = {"provider": "aws", "account": who['Account'], "identity": who['Arn'], "profile": a.profile,
             "started": started, "finished": time.strftime('%Y-%m-%dT%H:%M:%S%z'),
             "regions_enabled": regions, "regions_in_use": active, "problems": LOG}
-    (out / 'collect-log.json').write_text(json.dumps(meta, indent=1))
+    (out / 'collect-log.json').write_text(json.dumps(meta, indent=1), encoding='utf-8')
     print(f"done: {sum(1 for _ in out.rglob('*.json'))} files in {out}; {len(LOG)} calls failed or were denied (see collect-log.json)")
 
 

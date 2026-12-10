@@ -20,7 +20,7 @@ changed and why.
 Ranking: severity, then production before non-production (from the local config, see config.example.json), then
 category in the order identity, network, data, logging, continuity, hygiene.
 """
-import json, sys
+import argparse, json, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -31,20 +31,28 @@ CAT = ['identity', 'network', 'data', 'logging', 'continuity', 'hygiene']
 HERE = Path(__file__).parent
 
 
+def _run_finding_ids(run_dir):
+    ids = {f['id'] for f in json.loads((run_dir / 'findings.json').read_text(encoding='utf-8'))['findings']}
+    fp_path = run_dir / 'footprint-findings.json'
+    if fp_path.exists():
+        ids |= {f['id'] for f in json.loads(fp_path.read_text(encoding='utf-8'))['findings']}
+    return ids
+
+
 def main():
-    args = sys.argv[1:]
-    out = None
-    if '--out' in args:
-        out = args[args.index('--out') + 1]
-        args = [a for a in args if a not in ('--out', out)]
+    ap = argparse.ArgumentParser(description='Apply analyst review, rank findings across runs, and diff against the previous run.')
+    ap.add_argument('runs', nargs='+', help='audit run directories')
+    ap.add_argument('--out', help='optional path for combined ranked JSON')
+    a = ap.parse_args()
+    out = a.out
     cfg = config()
     envs = {k: v for k, v in cfg.get('accounts', {}).items()}
     combined, report = [], []
-    for run in map(lambda p: Path(p).expanduser(), args):
-        data = json.loads((run / 'findings.json').read_text())
-        review = json.loads((run / 'review.json').read_text()) if (run / 'review.json').exists() else {}
+    for run in map(lambda p: Path(p).expanduser(), a.runs):
+        data = json.loads((run / 'findings.json').read_text(encoding='utf-8'))
+        review = json.loads((run / 'review.json').read_text(encoding='utf-8')) if (run / 'review.json').exists() else {}
         if (run / 'footprint-findings.json').exists():   # public-footprint findings from footprint.py
-            data['findings'] += json.loads((run / 'footprint-findings.json').read_text())['findings']
+            data['findings'] += json.loads((run / 'footprint-findings.json').read_text(encoding='utf-8'))['findings']
         acct = envs.get(data['account'], {})
         items = []
         for f in data['findings']:
@@ -60,12 +68,13 @@ def main():
             f.update({"provider": data['provider'], "account": data['account'], "source": f.get('source', 'analyst'), "status": f.get('status', 'confirmed')})
             items.append(f)
         for f in items:
-            f['account_name'], f['environment'] = acct.get('name', data['account']), acct.get('env', 'unknown')
+            scope = envs.get(f.get('subscription_id')) or acct
+            f['account_name'], f['environment'] = scope.get('name', data['account']), scope.get('env', 'unknown')
         # diff against the previous dated run of the same account
         prev = sorted(p for p in run.parent.iterdir() if p.is_dir() and p.name < run.name and (p / 'findings.json').exists())
         new = resolved = None
         if prev:
-            old_ids = {f['id'] for f in json.loads((prev[-1] / 'findings.json').read_text())['findings']}
+            old_ids = _run_finding_ids(prev[-1])
             now_ids = {f['id'] for f in data['findings']}
             new, resolved = sorted(now_ids - old_ids), sorted(old_ids - now_ids)
             for f in items:
@@ -81,7 +90,7 @@ def main():
     counts = {s: sum(1 for f in combined if f['severity'] == s) for s in SEV}
     result = {"runs": report, "counts": counts, "findings": combined}
     if out:
-        Path(out).expanduser().write_text(json.dumps(result, indent=1))
+        Path(out).expanduser().write_text(json.dumps(result, indent=1), encoding='utf-8')
     print('  '.join(f"{s}:{n}" for s, n in counts.items()))
     for r in report:
         print(f"{r['name'] or r['account']}: {r['findings']} findings, {r['false_positives']} false positives removed, "

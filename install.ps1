@@ -152,6 +152,36 @@ if ($herdrFresh) { $installArgs += @('--switch-layout', 'brutal-powertools') }
 & py @installArgs
 if ($LASTEXITCODE -ne 0) { throw "herdr/install.py failed ($LASTEXITCODE)" }
 
+# 3b. Agent skills (junction each skills/<name>/ into Claude Code and generic agent skill roots)
+$skillsDir = Join-Path $Repo 'skills'
+if (Test-Path $skillsDir) {
+  foreach ($skill in (Get-ChildItem -Path $skillsDir -Directory)) {
+    if (-not (Test-Path (Join-Path $skill.FullName 'SKILL.md'))) { continue }
+    $src = [IO.Path]::GetFullPath($skill.FullName).TrimEnd('\')
+    foreach ($root in @((Join-Path $HOME '.claude\skills'), (Join-Path $HOME '.agents\skills'))) {
+      New-Item -ItemType Directory -Force -Path $root | Out-Null
+      $dst = Join-Path $root $skill.Name
+      $alreadyLinked = $false
+      if (Test-Path $dst) {
+        $item = Get-Item $dst -Force
+        $targets = @($item.Target | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') })
+        if ($item.LinkType -and ($targets | Where-Object { $_ -ieq $src })) {
+          $alreadyLinked = $true
+          Info "already linked: $dst"
+        } else {
+          $stamp = Get-Date -Format 'yyyyMMddHHmmss'
+          Warn "backing up $dst -> $dst.bak.$stamp"
+          Move-Item $dst "$dst.bak.$stamp"
+        }
+      }
+      if (-not $alreadyLinked) {
+        New-Item -ItemType Junction -Path $dst -Target $src | Out-Null
+        Info "linked $dst -> $src"
+      }
+    }
+  }
+}
+
 # 4. Optional: Neovim (LazyVim) + Obsidian vault folders on Windows
 if ($WithNvim) {
   $nvimSrc = [IO.Path]::GetFullPath((Join-Path $Repo 'nvim')).TrimEnd('\')

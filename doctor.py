@@ -97,6 +97,37 @@ def check_repo():
     else:
         ok(f"SotN sprites intact ({len(entries)} characters)")
 
+    # 4. Skills under skills/ have valid SKILL.md frontmatter and valid JSON files
+    skills_dir = REPO / "skills"
+    if skills_dir.is_dir():
+        skill_dirs = sorted(d for d in skills_dir.iterdir() if d.is_dir())
+        bad_skills = []
+        for d in skill_dirs:
+            sm = d / "SKILL.md"
+            if not sm.is_file():
+                bad_skills.append(f"{d.name} (missing SKILL.md)")
+                continue
+            text = sm.read_text(encoding="utf-8")
+            fm = re.match(r"^---\r?\n(.*?)\r?\n---", text, re.S)
+            if not fm or not re.search(r"^name:\s*\S+", fm.group(1), re.M) or not re.search(r"^description:\s*\S+", fm.group(1), re.M):
+                bad_skills.append(f"{d.name} (invalid frontmatter)")
+        if bad_skills:
+            fail(f"invalid skills: {', '.join(bad_skills)}")
+        elif skill_dirs:
+            ok(f"skills valid ({', '.join(d.name for d in skill_dirs)})")
+
+        bad_skill_json = []
+        for p in sorted(skills_dir.rglob("*.json")):
+            try:
+                json.loads(p.read_text(encoding="utf-8-sig"))
+            except Exception as e:
+                bad_skill_json.append(f"{p.relative_to(REPO)}: {e}")
+        if bad_skill_json:
+            for line in bad_skill_json:
+                fail(f"invalid JSON: {line}")
+        else:
+            ok("all JSON files in skills/ parse cleanly")
+
 
 def check_machine():
     # Python version
@@ -193,6 +224,21 @@ def check_machine():
         ok(f"Claude statusline installed: {sl}")
     else:
         warn(f"Claude statusline missing: {sl}")
+
+    # Agent skills links
+    skills_dir = REPO / "skills"
+    if skills_dir.is_dir():
+        for d in sorted(p for p in skills_dir.iterdir() if p.is_dir() and (p / "SKILL.md").is_file()):
+            for root in (HOME / ".claude" / "skills", HOME / ".agents" / "skills"):
+                dst = root / d.name
+                try:
+                    linked = dst.exists() and dst.resolve() == d.resolve()
+                except OSError:
+                    linked = False
+                if linked:
+                    ok(f"skill linked: {dst} -> {d}")
+                else:
+                    warn(f"skill not linked: {dst} (re-run install script)")
 
 
 def main():

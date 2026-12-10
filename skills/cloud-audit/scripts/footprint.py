@@ -28,7 +28,7 @@ not prove what answers. --probe adds an outside-in check from this machine
 certificate). --probe sends traffic to production systems, so only use it when
 the user has said to; it touches only addresses and names found in evidence.
 """
-import json, re, socket, ssl, sys, time
+import argparse, json, re, socket, ssl, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -126,22 +126,21 @@ def aws_assets(R, meta):
             if db.get('PubliclyAccessible'):
                 ep = db.get('Endpoint') or {}
                 H(ep.get('Address'), 'public database', db['DBInstanceIdentifier'], [f"tcp/{ep.get('Port')}"])
-                fp['extra_findings'].append(('public-data-endpoint', 'high', f"Database {db['DBInstanceIdentifier']} has a public endpoint", db['DBInstanceIdentifier'], f"{db.get('Engine')} at {ep.get('Address')}:{ep.get('Port')}", raw / 'rds-instances.json', r))
         for c in L('redshift', 'Clusters'):
             if c.get('PubliclyAccessible'):
                 H((c.get('Endpoint') or {}).get('Address'), 'public data warehouse', c.get('ClusterIdentifier'), [f"tcp/{(c.get('Endpoint') or {}).get('Port')}"])
-                fp['extra_findings'].append(('public-data-endpoint', 'high', f"Redshift cluster {c.get('ClusterIdentifier')} has a public endpoint", c.get('ClusterIdentifier'), 'PubliclyAccessible = true', raw / 'redshift.json', r))
+                fp['extra_findings'].append(('public-data-endpoint', 'high', f"Redshift cluster {c.get('ClusterIdentifier')} has a public endpoint", c.get('ClusterIdentifier'), 'PubliclyAccessible = true', raw / 'redshift.json', r, None))
         for d in load(det / 'opensearch-domains.json').get('DomainStatusList', []):
             if d.get('Endpoint'):
                 H(d['Endpoint'], 'public search domain', d.get('DomainName'), ['HTTPS/443'])
-                fp['extra_findings'].append(('public-data-endpoint', 'high', f"OpenSearch domain {d.get('DomainName')} has a public endpoint", d.get('DomainName'), 'not in a VPC; access depends on the domain policy', det / 'opensearch-domains.json', r))
+                fp['extra_findings'].append(('public-data-endpoint', 'high', f"OpenSearch domain {d.get('DomainName')} has a public endpoint", d.get('DomainName'), 'not in a VPC; access depends on the domain policy', det / 'opensearch-domains.json', r, None))
         for f in sorted((det / 'eks').glob('*.json')):
             c = load(f).get('cluster', {})
             v = c.get('resourcesVpcConfig') or {}
             if v.get('endpointPublicAccess'):
                 H((c.get('endpoint') or '').split('://')[-1], 'kubernetes api', c.get('name'), [f"HTTPS/443 from {', '.join(v.get('publicAccessCidrs') or [])}"])
                 if '0.0.0.0/0' in (v.get('publicAccessCidrs') or []):
-                    fp['extra_findings'].append(('k8s-api-public', 'medium', f"EKS cluster {c.get('name')} API is open to the internet", c.get('name'), 'publicAccessCidrs includes 0.0.0.0/0', f, r))
+                    fp['extra_findings'].append(('k8s-api-public', 'medium', f"EKS cluster {c.get('name')} API is open to the internet", c.get('name'), 'publicAccessCidrs includes 0.0.0.0/0', f, r, None))
         for s in L('transfer', 'Servers'):
             if s.get('EndpointType') == 'PUBLIC':
                 H(f"{s.get('ServerId')}.server.transfer.{r}.amazonaws.com", 'file transfer server', s.get('ServerId'), ['SFTP/22'])
@@ -191,31 +190,37 @@ def azure_assets(R, meta):
         raw, det = R / 'raw' / sub, R / 'detail' / sub
         L = lambda f: rows(load(raw / f"{f}.json"))
         nsgs = {low(n['id']): n for n in L('nsgs')}
+        subnet_nsg = {low(sn.get('id')): g(sn, 'networkSecurityGroup.id') for v in L('vnets') for sn in g(v, 'subnets') or [] if sn.get('id')}
         nic_of = {}
+        nic_sub = {}
         for nic in L('nics'):
             for c in nic.get('ipConfigurations') or []:
                 pid = low(g(c, 'publicIPAddress.id') or g(c, 'publicIpAddress.id'))
                 if pid:
                     nic_of[pid] = nic
+                    nic_sub[pid] = low(g(c, 'subnet.id'))
         vm_name = {low(v['id']): v['name'] for v in L('vms')}
         for p in L('public-ips'):
             cfg = g(p, 'ipConfiguration.id') or ''
-            nic = nic_of.get(low(p['id']))
+            pid = low(p['id'])
+            nic = nic_of.get(pid)
             if not cfg and not nic and not g(p, 'natGateway'):
                 fp['unassociated'].append({"address": g(p, 'ipAddress'), "account": acct, "region": name, "name": p['name']})
                 continue
             ports = []
             if nic:
-                for r in g(nsgs.get(low(g(nic, 'networkSecurityGroup.id')), {}), 'securityRules') or []:
-                    e = nsg_exposure(r)
-                    if e:
-                        ports.append(e[1])
-                    elif low(g(r, 'direction')) == 'inbound' and low(g(r, 'access')) == 'allow' and low(g(r, 'sourceAddressPrefix')) in ('*', 'internet', '0.0.0.0/0'):
-                        ports.append(f"{low(g(r, 'protocol'))}/{g(r, 'destinationPortRange')}")
+                nsg_ids = [g(nic, 'networkSecurityGroup.id'), subnet_nsg.get(nic_sub.get(pid))]
+                for nsg_id in filter(None, nsg_ids):
+                    for r in g(nsgs.get(low(nsg_id), {}), 'securityRules') or []:
+                        e = nsg_exposure(r)
+                        if e:
+                            ports.append(e[1])
+                        elif low(g(r, 'direction')) == 'inbound' and low(g(r, 'access')) == 'allow' and low(g(r, 'sourceAddressPrefix')) in ('*', 'internet', '0.0.0.0/0'):
+                            ports.append(f"{low(g(r, 'protocol'))}/{g(r, 'destinationPortRange')}")
             held = vm_name.get(low(g(nic, 'virtualMachine.id'))) if nic else None
-            m = re.search(r'/providers/Microsoft\.Network/([^/]+)/([^/]+)', cfg)
+            m = re.search(r'/providers/Microsoft\.Network/([^/]+)/([^/]+)', cfg, re.I)
             fp['addresses'].append({"address": g(p, 'ipAddress'), "account": acct, "region": name, "held_by": held or (m.group(2) if m else p['name']),
-                                    "kind": 'virtual machine' if held else (m.group(1) if m else 'public ip'), "open_to_internet": sorted(set(ports)) or (['see subnet NSG / service rules'] if not held else [])})
+                                    "kind": 'virtual machine' if held else (m.group(1) if m else 'public ip'), "open_to_internet": sorted(set(ports)) or (['see service rules'] if not held else [])})
             if g(p, 'dnsSettings.fqdn'):
                 fp['hostnames'].append({"name": norm(g(p, 'dnsSettings.fqdn')), "kind": 'public ip dns label', "account": acct, "region": name, "resource": p['name'], "exposure": []})
         H = lambda n, kind, resource, exposure: fp['hostnames'].append({"name": norm(n.split('://')[-1].rstrip('/')), "kind": kind, "account": acct, "region": name, "resource": resource, "exposure": exposure}) if n else None
@@ -242,8 +247,11 @@ def azure_assets(R, meta):
                         fw = rows(load(det / kind.split()[0] / f"firewall-{x['name']}.json"))
                         if kind == 'sql server' and not fw:
                             continue      # public endpoint enabled but no firewall rule admits anyone
+                        wide_open = any(g(r, 'startIpAddress') == '0.0.0.0' and g(r, 'endIpAddress') == '255.255.255.255' for r in fw)
+                        if wide_open and kind in ('sql server', 'postgres server', 'mysql server'):
+                            continue      # already reported as critical sql-open-firewall / db-open-firewall in check_azure.py
                         fp['extra_findings'].append(('public-data-endpoint', 'medium', f"[{name}] {kind.title()} {x['name']} has public network access enabled", x['name'],
-                                                     f"{g(x, fq)}; firewall rules: {len(fw) if fw else 'not collected / none'}", raw / f"{file}.json", name))
+                                                     f"{g(x, fq)}; firewall rules: {len(fw) if fw else 'not collected / none'}", raw / f"{file}.json", name, {"subscription_id": sub}))
         for kv in rows(load(raw / 'keyvaults.json')):
             d = load(det / 'keyvault' / f"{kv['name']}.json")
             if isinstance(d, dict) and d and low(g(d, 'publicNetworkAccess')) != 'disabled' and low(g(d, 'networkAcls.defaultAction') or 'allow') == 'allow':
@@ -252,8 +260,6 @@ def azure_assets(R, meta):
             prof = g(c, 'apiServerAccessProfile') or {}
             if not prof.get('enablePrivateCluster'):
                 H(g(c, 'fqdn'), 'kubernetes api', c['name'], [f"HTTPS/443 from {', '.join(prof.get('authorizedIpRanges') or ['anywhere'])}"])
-                if not prof.get('authorizedIpRanges'):
-                    fp['extra_findings'].append(('k8s-api-public', 'medium', f"[{name}] AKS cluster {c['name']} API is open to the internet", c['name'], 'no authorized IP ranges', raw / 'aks.json', name))
         for c in L('containers'):
             if low(g(c, 'ipAddress.type')) == 'public':
                 fp['addresses'].append({"address": g(c, 'ipAddress.ip'), "account": acct, "region": name, "held_by": c['name'], "kind": 'container group',
@@ -340,6 +346,22 @@ def email_posture(fp):
     return out
 
 
+def ports_of(labels):
+    out = set()
+    for lab in labels:
+        for part in str(lab).split(','):
+            s = part.strip().lower()
+            m = re.match(r'^(tcp|https?|tls|sftp|\*)/(\d+)$', s)
+            if m:
+                out.add(int(m.group(2)))
+            else:
+                for pm in re.finditer(r'\((\d{1,5})\)', s):
+                    port = int(pm.group(1))
+                    if 1 <= port <= 65535:
+                        out.add(port)
+    return sorted(out)[:12]
+
+
 def probe(fp):
     """Outside-in check from this machine. Only names and address/port pairs found in evidence."""
     ctx = ssl.create_default_context()
@@ -365,13 +387,6 @@ def probe(fp):
         except Exception as e:
             return {"error": f"{type(e).__name__}: {str(e)[:80]}"}
 
-    def ports_of(labels):
-        out = set()
-        for lab in labels:
-            m = re.match(r'^(tcp|https?|tls|sftp)/(\d+)$', str(lab).lower())
-            if m:
-                out.add(int(m.group(2)))
-        return sorted(out)[:12]
     jobs = []
     for a in fp['addresses']:
         for p in ports_of(a['open_to_internet']):
@@ -395,11 +410,14 @@ def probe(fp):
 
 
 def main():
-    args = sys.argv[1:]
-    do_probe = '--probe' in args
-    out = args[args.index('--out') + 1] if '--out' in args else None
-    runs = [Path(a).expanduser() for a in args if not a.startswith('--') and a != out]
-    metas = [json.loads((r / 'collect-log.json').read_text()) for r in runs]
+    ap = argparse.ArgumentParser(description='Build the public footprint across one or more audit run directories.')
+    ap.add_argument('runs', nargs='+', help='audit run directories')
+    ap.add_argument('--out', help='optional path for combined footprint JSON')
+    ap.add_argument('--probe', action='store_true', help='run active outside-in DNS/TCP/TLS probes (only when explicitly authorized)')
+    a = ap.parse_args()
+    do_probe, out = a.probe, a.out
+    runs = [Path(r).expanduser() for r in a.runs]
+    metas = [json.loads((r / 'collect-log.json').read_text(encoding='utf-8')) for r in runs]
     fps = [aws_assets(r, m) if m['provider'] == 'aws' else azure_assets(r, m) for r, m in zip(runs, metas)]
     classify(fps)
     audited = [m['account'] for m in metas]
@@ -439,13 +457,13 @@ def main():
         wild = sorted({r['name'] for r in fp['records'] if r['name'].startswith('*.') and r['type'] in ('A', 'AAAA', 'CNAME')})
         if wild:
             F.add('wildcard-dns', 'low', f"{len(wild)} wildcard DNS record(s)", 'wildcard-dns', ', '.join(wild), run / 'footprint.json')
-        for check, sev, title, res, detail, file, region in fp.pop('extra_findings'):
-            F.add(check, sev, title, res, detail, file, region)
+        for check, sev, title, res, detail, file, region, extra in fp.pop('extra_findings'):
+            F.add(check, sev, title, res, detail, file, region, extra=extra)
         fp['summary'] = {"public_addresses": len(fp['addresses']), "addresses_with_non_web_ports_open": sum(1 for a in fp['addresses'] if any(not re.search(r'/(80|443)$', p) for p in a['open_to_internet'])),
                          "public_hostnames": len({h['name'] for h in fp['hostnames']}), "public_dns_zones": len(fp['zones']),
                          "dns_records": len(fp['records']), "registered_domains": len(fp['domains']), "third_party_services": len(fp['third_parties']),
                          "unresolved_dns_targets": len(fp['unresolved']), "unattached_addresses": len(fp['unassociated'])}
-        (run / 'footprint.json').write_text(json.dumps({"provider": meta['provider'], "account": meta['account'], "collected": meta['finished'], **fp}, indent=1, default=str))
+        (run / 'footprint.json').write_text(json.dumps({"provider": meta['provider'], "account": meta['account'], "collected": meta['finished'], **fp}, indent=1, default=str), encoding='utf-8')
         print(f"\n== {meta['provider']} {meta['account']}: " + ', '.join(f"{v} {k.replace('_', ' ')}" for k, v in fp['summary'].items()))
         F.write(run / 'footprint-findings.json')
         for u in fp['unresolved'][:15]:
@@ -454,7 +472,7 @@ def main():
         if tp:
             print('  third parties our names point at: ' + ', '.join(f"{k} ({len(v)})" for k, v in tp))
     if out:
-        Path(out).expanduser().write_text(json.dumps({"accounts": audited, "footprints": [{"account": m['account'], "provider": m['provider'], **fp} for m, fp in zip(metas, fps)]}, indent=1, default=str))
+        Path(out).expanduser().write_text(json.dumps({"accounts": audited, "footprints": [{"account": m['account'], "provider": m['provider'], **fp} for m, fp in zip(metas, fps)]}, indent=1, default=str), encoding='utf-8')
 
 
 if __name__ == '__main__':

@@ -20,7 +20,7 @@ import json, re, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import Findings, load, aslist, days_since  # noqa: E402
+from common import Findings, load, has_data, aslist, days_since  # noqa: E402
 
 C = {
  'no-mfa-policy': ('IM-6', 'identity', 'Nothing in the tenant requires MFA for all users, so any phished or reused password is a working sign-in to Azure, Microsoft 365 and every app that trusts Entra ID.', 'Create a Conditional Access policy requiring MFA for all users (exclude only the break-glass accounts), or enable Security Defaults if there is no P1 licence.'),
@@ -111,9 +111,12 @@ def entra_checks(F, T):
     def all_users(p):
         return 'All' in (g(p, 'conditions.users.includeUsers') or [])
 
+    def all_apps(p):
+        return 'All' in (g(p, 'conditions.applications.includeApplications') or [])
+
     def requires_mfa(p):
         return 'mfa' in (g(p, 'grantControls.builtInControls') or []) or bool(g(p, 'grantControls.authenticationStrength'))
-    mfa_enforced = defaults_on or any(all_users(p) and requires_mfa(p) for p in enabled)
+    mfa_enforced = defaults_on or any(all_users(p) and all_apps(p) and requires_mfa(p) for p in enabled)
     if have_sd and (have_ca or defaults_on):
         if not mfa_enforced:
             F.add('no-mfa-policy', 'critical', 'No tenant-wide MFA requirement: Security Defaults are off and no Conditional Access policy requires MFA for all users', 'tenant',
@@ -205,33 +208,35 @@ def nsg_exposure(rule):
 def subscription_checks(F, R, sub, name):
     raw, det = R / 'raw' / sub, R / 'detail' / sub
     L = lambda f: rows(load(raw / f"{f}.json"))
-    A = lambda check, sev, title, res, detail, file: F.add(check, sev, f"[{name}] {title}", res, detail, file, region=name)
+    A = lambda check, sev, title, res, detail, file: F.add(check, sev, f"[{name}] {title}", res, detail, file, region=name, extra={"subscription_id": sub})
 
-    ras = rows(load(det / 'role-assignments-inherited.json')) or L('role-assignments')
-    sub_scope = [a for a in ras if low(a.get('scope')).rstrip('/') in (f"/subscriptions/{sub}", '/') or '/managementgroups/' in low(a.get('scope'))]
+    ra_inherited = det / 'role-assignments-inherited.json'
+    ra_file = ra_inherited if has_data(ra_inherited) and rows(load(ra_inherited)) else raw / 'role-assignments.json'
+    ras = rows(load(ra_file))
+    sub_scope = [a for a in ras if low(a.get('scope')).rstrip('/') in (f"/subscriptions/{low(sub)}", '/') or '/managementgroups/' in low(a.get('scope'))]
     owners = [a for a in sub_scope if a.get('roleDefinitionName') == 'Owner']
     if len(owners) > 3:
         A('too-many-owners', 'medium', f'{len(owners)} Owner assignments apply at subscription scope', 'owners',
-          ', '.join(f"{a.get('principalName') or a.get('principalId')} ({a.get('principalType')})" for a in owners), raw / 'role-assignments.json')
+          ', '.join(f"{a.get('principalName') or a.get('principalId')} ({a.get('principalType')})" for a in owners), ra_file)
     ext = [a for a in sub_scope if a.get('roleDefinitionName') in PRIV_ROLES and '#EXT#' in (a.get('principalName') or '')]
     if ext:
-        A('external-owner', 'high', f'{len(ext)} guest identit(ies) hold Owner-level roles on the subscription', 'guest-owners', ', '.join(f"{a['principalName']} ({a['roleDefinitionName']})" for a in ext), raw / 'role-assignments.json')
+        A('external-owner', 'high', f'{len(ext)} guest identit(ies) hold Owner-level roles on the subscription', 'guest-owners', ', '.join(f"{a['principalName']} ({a['roleDefinitionName']})" for a in ext), ra_file)
     sps = [a for a in sub_scope if a.get('principalType') == 'ServicePrincipal' and a.get('roleDefinitionName') in PRIV_ROLES + ('Contributor',)]
     if sps:
         A('sp-privileged', 'medium', f'{len(sps)} service principal(s) hold Owner or Contributor at subscription scope or above', 'service-principals',
-          ', '.join(f"{a.get('principalName') or a.get('principalId')} ({a['roleDefinitionName']})" for a in sps), raw / 'role-assignments.json')
+          ', '.join(f"{a.get('principalName') or a.get('principalId')} ({a['roleDefinitionName']})" for a in sps), ra_file)
     for rd in L('role-definitions-custom'):
         acts = [x for p in (g(rd, 'permissions') or []) for x in (p.get('actions') or [])]
         if '*' in acts:
             A('custom-owner-role', 'medium', f'Custom role "{g(rd, "roleName")}" allows every action', g(rd, 'roleName'), 'actions: *', raw / 'role-definitions-custom.json')
 
     diag = L('diag-subscription')
-    if not diag:
+    if has_data(raw / 'diag-subscription.json') and not diag:
         A('no-activity-log-export', 'high', 'The Activity Log is not exported anywhere', 'activity-log', 'No subscription diagnostic setting; history is limited to 90 days.', raw / 'diag-subscription.json')
     free = [p.get('name') for p in L('defender-pricing') if low(g(p, 'pricingTier')) == 'free' and not g(p, 'deprecated')]
     if free:
         A('defender-off', 'medium', f'Microsoft Defender plans are off for {len(free)} resource type(s)', 'defender-plans', ', '.join(sorted(free)), raw / 'defender-pricing.json')
-    if not L('defender-contacts'):
+    if has_data(raw / 'defender-contacts.json') and not L('defender-contacts'):
         A('no-security-contact', 'low', 'No security contact is set for Defender alerts', 'defender-contact', 'security contact list is empty', raw / 'defender-contacts.json')
     sev_of = {m.get('name'): low(g(m, 'severity')) for m in L('defender-assessment-metadata')}
     grouped = {}
@@ -241,7 +246,7 @@ def subscription_checks(F, R, sub, name):
     for (key, title), res in grouped.items():
         sev = {'high': 'high', 'medium': 'medium', 'low': 'low'}.get(sev_of.get(key), 'low')
         F.add('defender-assessment', sev, f"[{name}] Defender: {title} ({len(res)} resource(s))", f"defender-{key}", ', '.join(x.split('/')[-1] for x in res[:25]),
-              raw / 'defender-assessments.json', region=name, extra={"source": "defender", "defender_assessment": key})
+              raw / 'defender-assessments.json', region=name, extra={"source": "defender", "defender_assessment": key, "subscription_id": sub})
 
     # network
     nics = L('nics')
@@ -272,7 +277,7 @@ def subscription_checks(F, R, sub, name):
                 bare.append(f"{v['name']}/{s['name']}")
     if bare:
         A('subnet-no-nsg', 'medium', f'{len(bare)} subnet(s) have no network security group', 'subnets', ', '.join(bare), raw / 'vnets.json')
-    if L('vnets') and not any(rows(load(f)) for f in (det / 'network').glob('flow-logs-*.json')):
+    if L('vnets') and (has_data(raw / 'network-watchers.json') or list((det / 'network').glob('flow-logs-*.json'))) and not any(rows(load(f)) for f in (det / 'network').glob('flow-logs-*.json')):
         A('no-flow-logs', 'low', 'No network flow logs are configured', 'flow-logs', 'flow-log list is empty for every Network Watcher location', det / 'network')
 
     # storage
@@ -315,7 +320,7 @@ def subscription_checks(F, R, sub, name):
             A('kv-access-policies', 'low', f'Key vault {n} uses access policies rather than Azure RBAC', n, f"{len(g(kv, 'accessPolicies') or [])} access policies", f)
         if low(g(kv, 'publicNetworkAccess')) != 'disabled' and low(g(kv, 'networkAcls.defaultAction') or 'allow') == 'allow':
             A('kv-open-network', 'low', f'Key vault {n} is reachable from any network', n, 'no network restriction', f)
-        if not rows(load(det / 'keyvault' / f"diag-{n}.json")):
+        if has_data(det / 'keyvault' / f"diag-{n}.json") and not rows(load(det / 'keyvault' / f"diag-{n}.json")):
             A('kv-no-logs', 'medium', f'Key vault {n} has no diagnostic logging', n, 'no diagnostic settings', det / 'keyvault' / f"diag-{n}.json")
 
     for s in L('sql-servers'):
@@ -326,7 +331,7 @@ def subscription_checks(F, R, sub, name):
                 A('sql-open-firewall', 'critical', f'SQL server {n} firewall allows the entire internet', n, f"rule {r.get('name')}: {a} - {b}", det / 'sql' / f"firewall-{n}.json")
             elif a == '0.0.0.0' and b == '0.0.0.0':
                 A('sql-allow-azure', 'medium', f'SQL server {n} allows all Azure services', n, f"rule {r.get('name')}", det / 'sql' / f"firewall-{n}.json")
-        if not rows(load(det / 'sql' / f"ad-admin-{n}.json")) and not g(s, 'administrators.login'):
+        if has_data(det / 'sql' / f"ad-admin-{n}.json") and not rows(load(det / 'sql' / f"ad-admin-{n}.json")) and not g(s, 'administrators.login'):
             A('sql-no-entra-admin', 'medium', f'SQL server {n} has no Entra ID administrator', n, 'ad-admin list is empty', det / 'sql' / f"ad-admin-{n}.json")
         aud = load(det / 'sql' / f"audit-{n}.json")
         if isinstance(aud, dict) and aud and low(g(aud, 'state')) != 'enabled':
@@ -379,16 +384,16 @@ def subscription_checks(F, R, sub, name):
         weak = [x for x, bad in (('non-TLS port enabled', bool(g(c, 'enableNonSslPort'))), (f"min TLS {g(c, 'minimumTlsVersion')}", str(g(c, 'minimumTlsVersion') or '1.2') in ('1.0', '1.1'))) if bad]
         if weak:
             A('redis-weak', 'medium', f'Redis cache {c["name"]}: ' + ', '.join(weak), c['name'], ', '.join(weak), raw / 'redis.json')
-    if L('resources') and not L('locks'):
+    if L('resources') and has_data(raw / 'locks.json') and not L('locks'):
         A('no-locks', 'low', 'No resource locks exist', 'locks', 'lock list is empty', raw / 'locks.json')
     custom = [p for p in L('policy-assignments') if 'securitycenterbuiltin' not in low(p.get('name')) and 'asc default' not in low(g(p, 'displayName'))]
-    if L('resources') and not custom:
+    if L('resources') and has_data(raw / 'policy-assignments.json') and not custom:
         A('no-policy', 'medium', 'No Azure Policy assignments beyond the Defender default', 'policy', f"{len(L('policy-assignments'))} assignment(s) in total", raw / 'policy-assignments.json')
 
 
 def main():
     R = Path(sys.argv[1]).expanduser()
-    meta = json.loads((R / 'collect-log.json').read_text())
+    meta = json.loads((R / 'collect-log.json').read_text(encoding='utf-8'))
     F = Findings('azure', meta['account'], C)
     T = R / 'raw' / 'tenant'
     entra_checks(F, T)

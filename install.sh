@@ -144,6 +144,16 @@ fi
 # 7. Obsidian vault folders expected by nvim/lua/plugins/obsidian.lua
 mkdir -p "$HOME/notes/daily" "$HOME/notes/templates" "$HOME/notes/attachments"
 
+# 7b. Agent skills (link each skills/<name>/ into Claude Code and generic agent skill roots)
+if [ -d "$REPO/skills" ]; then
+  for skill in "$REPO/skills"/*; do
+    [ -f "$skill/SKILL.md" ] || continue
+    name="$(basename "$skill")"
+    link "$skill" "$HOME/.claude/skills/$name"
+    link "$skill" "$HOME/.agents/skills/$name"
+  done
+fi
+
 # 8. Herdr (terminals + coding agents) and its config
 export PATH="$HOME/.local/bin:$PATH"
 HERDR_HOME="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"

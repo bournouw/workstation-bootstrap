@@ -23,9 +23,11 @@ jobs:
           bash -n zsh/.zprofile
           bash install.sh --help
       - name: Check Python syntax
-        run: python3 -m py_compile doctor.py herdr/install.py herdr/save.py herdr/mods/agent-metrics/collect.py herdr/mods/agent-metrics/sprites/build.py
+        run: python3 -m py_compile doctor.py herdr/install.py herdr/save.py herdr/mods/agent-metrics/collect.py herdr/mods/agent-metrics/sprites/build.py skills/cloud-audit/scripts/*.py
       - name: Check repo integrity (doctor --ci)
         run: python3 doctor.py --ci
+      - name: Run cloud-audit skill tests
+        run: python3 -m unittest discover -s skills/cloud-audit/scripts -p "test_*.py" -v
       - name: Check Node scripts and run agent-usage-agy tests
         run: |
           node --check herdr/claude/limits.mjs
@@ -54,8 +56,14 @@ jobs:
       - name: Check repo integrity and Python syntax
         shell: powershell
         run: |
-          python -m py_compile doctor.py herdr/install.py herdr/save.py herdr/mods/agent-metrics/collect.py herdr/mods/agent-metrics/sprites/build.py
+          $skillPy = Get-ChildItem skills\cloud-audit\scripts\*.py | ForEach-Object { $_.FullName }
+          python -m py_compile doctor.py herdr/install.py herdr/save.py herdr/mods/agent-metrics/collect.py herdr/mods/agent-metrics/sprites/build.py @skillPy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python doctor.py --ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run cloud-audit skill tests on Windows
+        shell: powershell
+        run: python -m unittest discover -s skills\cloud-audit\scripts -p "test_*.py" -v
       - name: Run agent-usage-agy tests on Windows
         shell: powershell
         run: node --test herdr/mods/agent-usage-agy/*.test.mjs

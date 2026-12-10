@@ -183,7 +183,7 @@ def region_map(R, r, entry):
 
 def main():
     R = Path(sys.argv[1]).expanduser()
-    meta = json.loads((R / 'collect-log.json').read_text())
+    meta = json.loads((R / 'collect-log.json').read_text(encoding='utf-8'))
     G = R / 'raw' / 'global'
     entry = []
     regions = [region_map(R, r, entry) for r in meta['regions_in_use']]
@@ -209,7 +209,7 @@ def main():
             "global_services": {"s3_buckets": count(load(G / 's3-buckets.json')), "cloudfront_distributions": len(load(G / 'cloudfront.json').get('DistributionList', {}).get('Items', []) or []),
                                 "route53_zones": [z['Name'] for z in load(G / 'route53-zones.json').get('HostedZones', [])]},
             "entry_points": entry, "dns_records": dns, "regions": regions, "coverage_gaps": meta.get('problems', [])}
-    (R / 'topology.json').write_text(json.dumps(topo, indent=1, default=str))
+    (R / 'topology.json').write_text(json.dumps(topo, indent=1, default=str), encoding='utf-8')
     print(f"topology -> {R / 'topology.json'}")
     for reg in regions:
         print(f"  {reg['region']}: {len(reg['vpcs'])} VPCs, {sum(len(v['subnets']) for v in reg['vpcs'])} subnets ({sum(1 for v in reg['vpcs'] for s in v['subnets'] if s['public'])} public), "

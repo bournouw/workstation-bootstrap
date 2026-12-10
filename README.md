@@ -17,6 +17,7 @@ This repo holds the config files and setup steps. Third-party tools are installe
 | `doctor.py` | Cross-platform health check (tools, versions, symlinks, Herdr mods, repo drift) | — |
 | `herdr/` | Herdr config: settings, keys per platform, my layouts and mods, `AGENTS.local.md` | `~/.config/herdr-app` (copies) |
 | `herdr/claude/limits.mjs` | Claude Code statusline that feeds Herdr's usage widget | `~/.claude/statusline/` (copy) |
+| `skills/` | Agent skills (e.g. `cloud-audit` for read-only AWS & Azure audits) | `~/.claude/skills/`, `~/.agents/skills/` (symlinks / junctions) |
 
 ## Quick start
 

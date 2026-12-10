@@ -33,6 +33,7 @@ def sub_map(R, sub, name, entry):
                 out.append(f"{low(g(r, 'protocol'))}/{g(r, 'destinationPortRange')}")
         return sorted(set(out))
 
+    subnet_nsg = {low(s.get('id')): g(s, 'networkSecurityGroup.id') for v in L('vnets') for s in g(v, 'subnets') or [] if s.get('id')}
     pips = {low(p['id']): p for p in L('public-ips')}
     vms = {low(v['id']): v for v in L('vms')}
     subnet_res = {}
@@ -40,13 +41,15 @@ def sub_map(R, sub, name, entry):
         vm = vms.get(low(g(nic, 'virtualMachine.id')), {})
         for c in nic.get('ipConfigurations') or []:
             pip = pips.get(low(g(c, 'publicIPAddress.id') or g(c, 'publicIpAddress.id')), {})
+            sub_id = low(g(c, 'subnet.id'))
             item = {"kind": "vm" if vm else "nic", "name": vm.get('name') or nic['name'], "size": g(vm, 'hardwareProfile.vmSize'), "state": vm.get('powerState'),
                     "zones": vm.get('zones'), "private_ip": g(c, 'privateIPAddress') or g(c, 'privateIpAddress'), "public_ip": g(pip, 'ipAddress'),
                     "nsg": (g(nic, 'networkSecurityGroup.id') or '').split('/')[-1] or None}
-            subnet_res.setdefault(low(g(c, 'subnet.id')), []).append(item)
+            subnet_res.setdefault(sub_id, []).append(item)
             if pip:
+                ports = sorted(set(open_ports(g(nic, 'networkSecurityGroup.id')) + open_ports(subnet_nsg.get(sub_id))))
                 entry.append({"kind": "vm public address", "subscription": name, "name": item['name'], "address": item['public_ip'],
-                              "open_to_internet": open_ports(g(nic, 'networkSecurityGroup.id')) or ["see subnet NSG"]})
+                              "open_to_internet": ports or ["no inbound allow rules"]})
     for pe in L('private-endpoints'):
         tgt = [low(g(c, 'privateLinkServiceId')).split('/')[-1] for c in (g(pe, 'privateLinkServiceConnections') or [])]
         subnet_res.setdefault(low(g(pe, 'subnet.id')), []).append({"kind": "private endpoint", "name": pe['name'], "target": tgt})
@@ -106,7 +109,7 @@ def sub_map(R, sub, name, entry):
 
 def main():
     R = Path(sys.argv[1]).expanduser()
-    meta = json.loads((R / 'collect-log.json').read_text())
+    meta = json.loads((R / 'collect-log.json').read_text(encoding='utf-8'))
     T, entry = R / 'raw' / 'tenant', []
     subs = [sub_map(R, s['id'], s['name'], entry) for s in meta['subscriptions']]
     E = T / 'entra'
@@ -119,7 +122,7 @@ def main():
                          "conditional_access_policies": [{"name": p.get('displayName'), "state": p.get('state')} for p in rows(load(E / 'ca-policies.json'))],
                          "directory_role_members": roles, "guests": len(rows(load(E / 'guests.json'))), "app_registrations": len(rows(load(E / 'applications.json')))},
             "entry_points": entry, "subscriptions": subs, "coverage_gaps": meta.get('problems', [])}
-    (R / 'topology.json').write_text(json.dumps(topo, indent=1, default=str))
+    (R / 'topology.json').write_text(json.dumps(topo, indent=1, default=str), encoding='utf-8')
     print(f"topology -> {R / 'topology.json'}")
     for s in subs:
         print(f"  {s['subscription']}: {sum(s['resource_types'].values())} resources of {len(s['resource_types'])} types, {len(s['vnets'])} vnets, "

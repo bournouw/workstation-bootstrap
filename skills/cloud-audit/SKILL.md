@@ -1,6 +1,6 @@
 ---
 name: cloud-audit
-description: Read-only audit of AWS accounts and Azure tenants/subscriptions through the aws and az CLIs. Collects configuration evidence, maps what is deployed (services, networks, topology, how things connect), builds the public footprint (every public address, hostname, DNS record and domain an outsider can find or reach, with dangling-DNS and email-spoofing risks), runs security and provider best-practice checks, and produces a ranked review with the highest security risks first (no MFA on root or admins, ports open to the internet, public data, missing logging and detection) plus business-continuity gaps and fixes. Use this whenever the user asks to audit, review, assess, map, inventory or baseline a cloud account, subscription or tenant; asks "what is running in / exposed in / wrong with" an AWS or Azure environment; asks about the public footprint, external attack surface, internet exposure or what an attacker can see from outside; wants a cloud security posture, hardening or best-practice review; wants evidence for a 30/60/90-day plan, SOC 2 or continuity planning; or wants a previous cloud audit re-run or compared. Not for auditing application source code (use security-audit) or for making changes to cloud resources.
+description: Read-only audit of AWS accounts and Azure tenants/subscriptions through the aws and az CLIs. Collects configuration evidence, maps what is deployed (services, networks, topology, how things connect), builds the public footprint (every public address, hostname, DNS record and domain an outsider can find or reach, with dangling-DNS and email-spoofing risks), runs security and provider best-practice checks, and produces a ranked review with the highest security risks first (no MFA on root or admins, ports open to the internet, public data, missing logging and detection) plus business-continuity gaps and fixes. Use this whenever the user asks to audit, review, assess, map, inventory or baseline a cloud account, subscription or tenant; asks "what is running in / exposed in / wrong with" an AWS or Azure environment; asks about the public footprint, external attack surface, internet exposure or what an attacker can see from outside; wants a cloud security posture, hardening or best-practice review; wants evidence for a 30/60/90-day plan, SOC 2 or continuity planning; or wants a previous cloud audit re-run or compared. Not for auditing application source code or for making changes to cloud resources.
 ---
 
 # Cloud audit
@@ -29,12 +29,14 @@ Local config: account names, which is production, profile names and code locatio
 
 Settle which accounts and subscriptions are in scope and which is production (local config → `accounts`; ask only if it is not there). Then check the identity:
 
-- AWS: `aws sts get-caller-identity --profile <p>`, then `aws iam list-attached-role-policies` and `list-role-policies` for the assumed role. Expect ReadOnlyAccess / SecurityAudit / ViewOnlyAccess, ideally with a deny on data reads.
-- Azure: `az account show`, then `az role assignment list --assignee <me> --all --include-inherited`. Expect Reader and Security Reader only. If `az account show` fails, the user has to run `az login` themselves; carry on with the other provider meanwhile.
+- AWS: `aws sts get-caller-identity --profile <p>`, then `aws iam list-attached-role-policies` and `list-role-policies` for the assumed role (or the user equivalents for an IAM user). Expect ReadOnlyAccess / SecurityAudit / ViewOnlyAccess, ideally with a deny on data reads.
+- Azure: `az account show`, then `az role assignment list --assignee <me> --all --include-inherited` (Azure RBAC) and `az rest --method get --url https://graph.microsoft.com/v1.0/me/transitiveMemberOf` (Entra ID directory roles, which RBAC alone does not show). Expect Reader and Security Reader (plus Global Reader in Entra ID) only. If `az account show` fails, the user has to run `az login` themselves; carry on with the other provider meanwhile.
 
 List what is out of reach (accounts with no profile, subscriptions the identity cannot see). Those go in the report as coverage gaps.
 
 ### 2. Collect
+
+Script paths below are relative to this skill's directory (use `py -3` or `python` on Windows instead of `python3`).
 
 ```bash
 python3 scripts/collect_aws.py   --profile <name-ro> --out <run-dir>     # ~2 min per account
@@ -106,7 +108,7 @@ This applies the review, ranks across every account given (severity, then produc
 
 ### 8. Report
 
-Follow `references/report.md` for the structure. Write `REPORT.md` beside the combined file, then, when artifact tools are available, publish it as a private page (call the artifacts guide first; draw the topology as a diagram per its diagrams topic) and give the user the link. Lead with the top risks and what to do this week; the full inventory is reference material and goes last.
+Follow `references/report.md` for the structure. Write `REPORT.md` beside the combined file (drawing the topology as a Mermaid diagram), then, when private artifact/publishing tools are available, publish it as a private page and give the user the link. Lead with the top risks and what to do this week; the full inventory is reference material and goes last.
 
 Finish by telling the user, in a few lines: the three to five things that matter most, what could not be assessed, and where the files are.
 

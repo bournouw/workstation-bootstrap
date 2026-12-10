@@ -17,7 +17,7 @@ import csv, json, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import Findings, load, not_configured, aslist, days_since  # noqa: E402
+from common import Findings, load, has_data, not_configured, aslist, days_since  # noqa: E402
 
 # check id: (reference, category, why it matters, fix)
 C = {
@@ -140,7 +140,7 @@ def iam_checks(F, G, acct, org_accounts):
               'Users: ' + ', '.join(sorted(admins)), fa)
 
     rep = G / 'iam-credential-report.csv'
-    rows = list(csv.DictReader(rep.open())) if rep.exists() else []
+    rows = list(csv.DictReader(rep.open(encoding='utf-8'))) if rep.exists() else []
     no_mfa, old_keys, stale = [], [], []
     for r in rows:
         u = r['user']
@@ -242,19 +242,22 @@ def logging_checks(F, R, regions, active):
             F.add('cloudtrail-weak', 'low', f'Trail {t["Name"]}: ' + ', '.join(weak), t['Name'], ', '.join(weak), R / 'raw' / t['HomeRegion'] / 'cloudtrail-trails.json', t['HomeRegion'])
 
     def off_in(file, key):
-        return [r for r in regions if not load(R / 'raw' / r / file).get(key)]
+        return [r for r in regions if has_data(R / 'raw' / r / file) and not load(R / 'raw' / r / file).get(key)]
     gd = off_in('guardduty-detectors.json', 'DetectorIds')
     if gd:
         hit = [r for r in gd if r in active]
         F.add('no-guardduty', 'high' if hit else 'medium', f'GuardDuty is off in {len(gd)} of {len(regions)} regions' + (f' including in-use region(s) {", ".join(hit)}' if hit else ' (none of them in use)'),
               'guardduty', 'Off in: ' + ', '.join(gd), R / 'raw' / (hit[0] if hit else gd[0]) / 'guardduty-detectors.json')
-    cfg = [r for r in active if not any(s.get('recording') for s in load(R / 'raw' / r / 'config-recorder-status.json').get('ConfigurationRecordersStatus', []))]
+    cfg = [r for r in active if has_data(R / 'raw' / r / 'config-recorder-status.json')
+           and not any(s.get('recording') for s in load(R / 'raw' / r / 'config-recorder-status.json').get('ConfigurationRecordersStatus', []))]
     if cfg:
         F.add('no-config', 'medium', f'AWS Config is not recording in in-use region(s) {", ".join(cfg)}', 'config', 'No active configuration recorder', R / 'raw' / cfg[0] / 'config-recorder-status.json')
-    sh = [r for r in active if not load(R / 'raw' / r / 'securityhub.json').get('HubArn')]
+    sh = [r for r in active if (has_data(R / 'raw' / r / 'securityhub.json') or not_configured(R / 'raw' / r / 'securityhub.json'))
+          and not load(R / 'raw' / r / 'securityhub.json').get('HubArn')]
     if sh:
         F.add('no-securityhub', 'medium', f'Security Hub is not enabled in in-use region(s) {", ".join(sh)}', 'securityhub', 'describe-hub: account is not subscribed', R / 'raw' / sh[0] / 'securityhub.json')
-    if not any(load(R / 'raw' / r / 'access-analyzers.json').get('analyzers') for r in regions):
+    aa_checked = [r for r in regions if has_data(R / 'raw' / r / 'access-analyzers.json')]
+    if aa_checked and not any(load(R / 'raw' / r / 'access-analyzers.json').get('analyzers') for r in aa_checked):
         F.add('no-access-analyzer', 'low', 'IAM Access Analyzer is not enabled in any region', 'access-analyzer', 'list-analyzers is empty everywhere', R / 'raw' / home / 'access-analyzers.json')
 
 
@@ -346,10 +349,11 @@ def network_checks(F, R, regions, active):
 
 
 def data_checks(F, R, G, active):
-    acct_bpa = (load(G / 's3-account-public-access-block.json') or {}).get('PublicAccessBlockConfiguration') or {}
+    acct_bpa_path = G / 's3-account-public-access-block.json'
+    acct_bpa = (load(acct_bpa_path) or {}).get('PublicAccessBlockConfiguration') or {}
     blocked_by_account = bool(acct_bpa) and all(acct_bpa.get(k) for k in ('BlockPublicAcls', 'IgnorePublicAcls', 'BlockPublicPolicy', 'RestrictPublicBuckets'))
-    if not blocked_by_account:
-        F.add('s3-account-bpa', 'medium', 'Account-level S3 Block Public Access is not fully on', 's3-account', f'settings: {acct_bpa or "none set"}', G / 's3-account-public-access-block.json')
+    if has_data(acct_bpa_path) and not blocked_by_account:
+        F.add('s3-account-bpa', 'medium', 'Account-level S3 Block Public Access is not fully on', 's3-account', f'settings: {acct_bpa or "none set"}', acct_bpa_path)
     nover, notls = [], []
     for f in sorted((R / 'detail' / 'global' / 's3').glob('*.json')):
         b = load(f)
@@ -363,11 +367,14 @@ def data_checks(F, R, G, active):
         if pol_public or acl_public:
             F.add('s3-public', 'medium' if shielded else 'critical', f'Bucket {n} is public' + (' on paper (Block Public Access currently overrides it)' if shielded else ''), n,
                   f"policy public: {bool(pol_public)}; public ACL grants: {acl_public or 'none'}; bucket BPA: {bpa or 'none'}", f)
-        if ((b.get('versioning') or {}).get('Status')) != 'Enabled':
-            nover.append(n)
-        pol = b.get('policy') if isinstance(b.get('policy'), dict) else {}
-        if 'aws:SecureTransport' not in json.dumps(pol):
-            notls.append(n)
+        ver = b.get('versioning')
+        if not (isinstance(ver, dict) and ('_error' in ver or '_blocked' in ver)):
+            if ((ver or {}).get('Status')) != 'Enabled':
+                nover.append(n)
+        pol = b.get('policy')
+        if not (isinstance(pol, dict) and ('_error' in pol or '_blocked' in pol)):
+            if 'aws:SecureTransport' not in json.dumps(pol if isinstance(pol, dict) else {}):
+                notls.append(n)
     if nover:
         F.add('s3-no-versioning', 'low', f'{len(nover)} bucket(s) have versioning off', 's3-buckets', ', '.join(nover), R / 'detail' / 'global' / 's3')
     if notls:
@@ -375,7 +382,7 @@ def data_checks(F, R, G, active):
 
     for r in active:
         raw, det = R / 'raw' / r, R / 'detail' / r
-        if not load(raw / 'ec2-ebs-default-encryption.json').get('EbsEncryptionByDefault'):
+        if has_data(raw / 'ec2-ebs-default-encryption.json') and not load(raw / 'ec2-ebs-default-encryption.json').get('EbsEncryptionByDefault'):
             F.add('ebs-default-encryption', 'medium', f'EBS encryption by default is off in {r}', 'ebs-default', 'EbsEncryptionByDefault = false', raw / 'ec2-ebs-default-encryption.json', r)
         vols = load(raw / 'ec2-volumes.json').get('Volumes', [])
         unenc = [v['VolumeId'] for v in vols if not v.get('Encrypted')]
@@ -415,7 +422,8 @@ def data_checks(F, R, G, active):
         norot = []
         for f in sorted((det / 'kms').glob('*.json')):
             k = load(f)
-            if 'Rotation' in k and not (k['Rotation'] or {}).get('KeyRotationEnabled'):
+            rot = k.get('Rotation')
+            if isinstance(rot, dict) and '_error' not in rot and '_blocked' not in rot and not rot.get('KeyRotationEnabled'):
                 norot.append(k['KeyMetadata'].get('Description') or k['KeyMetadata']['KeyId'])
         if norot:
             F.add('kms-no-rotation', 'low', f'{len(norot)} customer-managed KMS key(s) have rotation off', 'kms-keys', ', '.join(norot), det / 'kms', r)
@@ -464,7 +472,7 @@ def data_checks(F, R, G, active):
                     F.add('queue-topic-public', 'high', f'{kind.upper()} resource {f.stem} accepts any AWS principal', f.stem, 'policy statement with Principal "*" and no condition', f, r)
         repos = load(raw / 'ecr-repos.json').get('repositories', [])
         noscan = [x['repositoryName'] for x in repos if not (x.get('imageScanningConfiguration') or {}).get('scanOnPush')]
-        if noscan and load(raw / 'inspector.json').get('accounts', [{}])[0].get('resourceState', {}).get('ecr', {}).get('status') != 'ENABLED':
+        if noscan and (load(raw / 'inspector.json').get('accounts') or [{}])[0].get('resourceState', {}).get('ecr', {}).get('status') != 'ENABLED':
             F.add('ecr-no-scan', 'low', f'{len(noscan)} of {len(repos)} container repositories are not scanned on push', 'ecr-repos', ', '.join(noscan), raw / 'ecr-repos.json', r)
         for c in load(raw / 'acm.json').get('CertificateSummaryList', []):
             left = days_since(str(c.get('NotAfter', '')))
@@ -472,7 +480,7 @@ def data_checks(F, R, G, active):
                 F.add('cert-expiring', 'high' if -left < 7 else 'medium', f'Certificate for {c.get("DomainName")} expires in {-left} day(s)', c.get('DomainName'), f"NotAfter {c.get('NotAfter')}", raw / 'acm.json', r)
 
         plans = load(raw / 'backup-plans.json').get('BackupPlansList', [])
-        if not plans:
+        if has_data(raw / 'backup-plans.json') and not plans:
             F.add('no-backup-plan', 'medium', f'No AWS Backup plan exists in {r}', 'aws-backup', 'list-backup-plans is empty', raw / 'backup-plans.json', r)
         newest = {}
         for s in load(raw / 'ec2-snapshots.json').get('Snapshots', []):
@@ -494,7 +502,7 @@ def data_checks(F, R, G, active):
 
 def main():
     R = Path(sys.argv[1]).expanduser()
-    meta = json.loads((R / 'collect-log.json').read_text())
+    meta = json.loads((R / 'collect-log.json').read_text(encoding='utf-8'))
     acct, regions, active = meta['account'], meta['regions_enabled'], meta['regions_in_use']
     G = R / 'raw' / 'global'
     org_accounts = {a['Id'] for a in load(G / 'org-accounts.json').get('Accounts', [])}
