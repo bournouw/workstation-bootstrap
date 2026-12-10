@@ -20,6 +20,7 @@ import collect_aws  # noqa: E402
 import collect_azure  # noqa: E402
 import common  # noqa: E402
 import footprint  # noqa: E402
+import scan_repos  # noqa: E402
 import scrub  # noqa: E402
 
 
@@ -230,6 +231,113 @@ class TestAzureChecksAndPipeline(unittest.TestCase):
 
     def test_footprint_ports_of_handles_aws_and_azure_labels(self):
         self.assertEqual(footprint.ports_of(['tcp/443', 'RDP (3389)', 'SSH (22), MySQL (3306)']), [22, 443, 3306, 3389])
+
+
+class TestScanRepos(unittest.TestCase):
+    def test_skips_secret_files_extracts_functions_and_correlates_cloud_topology(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            code_root = base / 'code'
+
+            # Repo 1: Python FastAPI ECS service + secret files that must be skipped
+            r_orders = code_root / 'orders-api'
+            (r_orders / 'routes').mkdir(parents=True)
+            (r_orders / '.env').write_text('DB_PASSWORD=supersecret_do_not_read\n', encoding='utf-8')
+            (r_orders / 'prod.pem').write_text('-----BEGIN PRIVATE KEY-----\nFAKE\n', encoding='utf-8')
+            (r_orders / 'terraform.tfstate').write_text('{"secret": "nope"}', encoding='utf-8')
+            (r_orders / '.env.example').write_text('ORDERS_DB_URL=\n', encoding='utf-8')
+            (r_orders / 'Dockerfile').write_text('FROM python:3.12\n', encoding='utf-8')
+            (r_orders / 'routes' / 'orders.py').write_text(
+                'import os, boto3, psycopg2\n'
+                'SQS = boto3.client("sqs")\n'
+                'DB = os.environ["ORDERS_DB_URL"]\n'
+                'STRIPE = "https://api.stripe.com/v1/charges"\n'
+                '@app.post("/v1/orders")\n'
+                'def create_order():\n'
+                '    pass\n',
+                encoding='utf-8',
+            )
+            (r_orders / '.git').mkdir()
+            (r_orders / '.git' / 'config').write_text('[remote "origin"]\n\turl = https://user:ghp_secret@github.com/acme/orders-api.git\n', encoding='utf-8')
+
+            # Repo 2: TS Lambda matched by handler path
+            r_hook = code_root / 'billing-service'
+            (r_hook / 'handlers').mkdir(parents=True)
+            (r_hook / 'handlers' / 'webhook.ts').write_text(
+                'import { S3Client } from "@aws-sdk/client-s3";\n'
+                'const bucket = process.env.EXPORT_BUCKET;\n'
+                'export const handler = async (event: any) => {};\n',
+                encoding='utf-8',
+            )
+
+            # Repo 3: Unmatched repo
+            r_orphan = code_root / 'orphan-tool'
+            r_orphan.mkdir(parents=True)
+            (r_orphan / 'main.py').write_text('print("hi")\n', encoding='utf-8')
+
+            # Synthetic AWS topology.json with 2 matched services + 1 unmatched service
+            aws_run = base / 'aws-run'
+            aws_run.mkdir()
+            (aws_run / 'topology.json').write_text(json.dumps({
+                'provider': 'aws', 'account': '111111111111',
+                'regions': [{
+                    'region': 'us-east-2',
+                    'ecs_services': [
+                        {'id': 'orders-api', 'cluster': 'prod', 'task_role': 'orders-role',
+                         'containers': [{'name': 'api', 'image': '111111111111.dkr.ecr.us-east-2.amazonaws.com/orders-api:latest',
+                                         'env_names': ['ORDERS_DB_URL'], 'secret_names': ['STRIPE_KEY']}],
+                         'subnets': ['subnet-1'], 'security_groups': ['sg-1'], 'target_groups': ['tg-orders'], 'public_ip': False},
+                        {'id': 'legacy-cron', 'cluster': 'prod', 'task_role': 'cron-role',
+                         'containers': [{'name': 'cron', 'image': 'legacy-cron:1', 'env_names': [], 'secret_names': []}],
+                         'subnets': ['subnet-1'], 'security_groups': ['sg-1'], 'target_groups': [], 'public_ip': False},
+                    ],
+                    'lambda_functions': [
+                        {'id': 'billing-webhook', 'runtime': 'nodejs20.x', 'handler': 'handlers/webhook.handler',
+                         'role': 'billing-role', 'vpc': None, 'subnets': [], 'security_groups': [], 'env_names': ['EXPORT_BUCKET']},
+                    ],
+                }],
+            }), encoding='utf-8')
+
+            # Also include Azure fixture run after map_azure.py
+            az_run = base / 'az-run'
+            shutil.copytree(AZURE_FIXTURE, az_run)
+            r_portal = code_root / 'contoso-portal'
+            r_portal.mkdir(parents=True)
+            (r_portal / 'index.js').write_text('app.get("/health", () => {});\n', encoding='utf-8')
+            res_map = subprocess.run([sys.executable, str(SCRIPTS / 'map_azure.py'), str(az_run)], capture_output=True, text=True)
+            self.assertEqual(res_map.returncode, 0, res_map.stderr)
+
+            out_path = base / 'repo-map.json'
+            res = subprocess.run(
+                [sys.executable, str(SCRIPTS / 'scan_repos.py'), '--roots', str(code_root),
+                 '--runs', str(aws_run), str(az_run), '--out', str(out_path)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, f"{res.stderr}\n{res.stdout}")
+            raw_text = out_path.read_text(encoding='utf-8')
+            self.assertNotIn('supersecret_do_not_read', raw_text)
+            self.assertNotIn('ghp_secret', raw_text)
+
+            data = json.loads(raw_text)
+            self.assertEqual(data['summary']['repos_scanned'], 4)
+            self.assertGreaterEqual(data['summary']['secret_files_skipped'], 3)
+            self.assertEqual(data['summary']['matched_services'], 3)
+            self.assertEqual([u['name'] for u in data['unmatched_cloud_services']], ['legacy-cron'])
+            self.assertEqual([u['name'] for u in data['unmatched_repos']], ['orphan-tool'])
+
+            by_repo = {r['name']: r for r in data['repos']}
+            orders = by_repo['orders-api']
+            self.assertEqual(orders['remote'], 'https://github.com/acme/orders-api.git')
+            self.assertIn('sqs', orders['outbound']['aws_sdk'])
+            self.assertIn('postgres', orders['outbound']['datastores'])
+            self.assertIn('api.stripe.com', orders['outbound']['external_hosts'])
+            self.assertTrue(any(f['name'] == 'POST /v1/orders' and f.get('handler') == 'create_order' for f in orders['functions']))
+
+            by_svc = {c['service']['name']: c for c in data['correlations']}
+            self.assertEqual(by_svc['orders-api']['repo'], 'orders-api')
+            self.assertEqual(by_svc['billing-webhook']['repo'], 'billing-service')
+            self.assertEqual(by_svc['billing-webhook']['confidence'], 'high')
+            self.assertEqual(by_svc['contoso-portal']['repo'], 'contoso-portal')
 
 
 if __name__ == '__main__':

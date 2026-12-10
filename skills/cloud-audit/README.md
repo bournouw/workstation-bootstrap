@@ -1,6 +1,6 @@
 # cloud-audit
 
-An agent skill for read-only audits of AWS accounts and Azure tenants. It collects configuration through the `aws` and `az` CLIs, maps what is deployed, builds the public footprint, runs security and best-practice checks, and produces a ranked review with the highest risks first.
+An agent skill for read-only audits of AWS accounts and Azure tenants. It collects configuration through the `aws` and `az` CLIs, scans deployed application repositories (read-only, secret-safe) to build a four-layer service and network map (`SERVICE-NETWORK-MAP.md`, from network/trust boundaries down to every function inside every service), builds the public footprint, runs security and best-practice checks, and produces a ranked review with the highest risks first.
 
 The skill splits the work: scripts do what is the same in every account (collect, redact, check, map), and the agent does the judgement (what each thing is for, whether an exposure is real, how to rank and explain it). `SKILL.md` is the workflow.
 
@@ -35,6 +35,7 @@ Account names, which account is production, and profile names stay out of this r
 ```bash
 python3 scripts/collect_aws.py --profile acme-prod-ro --out ~/cloud-audit/aws/111111111111/2026-01-15
 python3 scripts/map_aws.py    ~/cloud-audit/aws/111111111111/2026-01-15
+python3 scripts/scan_repos.py --runs ~/cloud-audit/aws/*/2026-01-15 ~/cloud-audit/azure/*/2026-01-15 --out ~/cloud-audit/repo-map-2026-01-15.json
 python3 scripts/check_aws.py  ~/cloud-audit/aws/111111111111/2026-01-15
 python3 scripts/footprint.py  ~/cloud-audit/aws/*/2026-01-15 ~/cloud-audit/azure/*/2026-01-15
 python3 scripts/summarize.py  ~/cloud-audit/aws/*/2026-01-15 ~/cloud-audit/azure/*/2026-01-15

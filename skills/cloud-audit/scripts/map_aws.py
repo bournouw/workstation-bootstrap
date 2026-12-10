@@ -118,8 +118,17 @@ def region_map(R, r, entry):
     for f in sorted((det / 'ecs').glob('services-*.json')):
         for s in load(f).get('services', []):
             net = (s.get('networkConfiguration') or {}).get('awsvpcConfiguration') or {}
+            td_key = s['taskDefinition'].split('/')[-1]
+            td_doc = load(det / 'ecs' / f"taskdef-{td_key.replace(':', '_')}.json").get('taskDefinition', {})
+            containers = [{"name": c.get('name'), "image": c.get('image'),
+                           "ports": [p.get('containerPort') for p in c.get('portMappings') or [] if p.get('containerPort')],
+                           "env_names": sorted(e.get('name') for e in c.get('environment') or [] if e.get('name')),
+                           "secret_names": sorted(sec.get('name') for sec in c.get('secrets') or [] if sec.get('name'))}
+                          for c in td_doc.get('containerDefinitions') or []]
             item = {"kind": "ecs service", "id": s['serviceName'], "cluster": s['clusterArn'].split('/')[-1], "launch": s.get('launchType') or 'capacity-provider',
-                    "desired": s.get('desiredCount'), "running": s.get('runningCount'), "task_definition": s['taskDefinition'].split('/')[-1],
+                    "desired": s.get('desiredCount'), "running": s.get('runningCount'), "task_definition": td_key,
+                    "task_role": (td_doc.get('taskRoleArn') or '').split('/')[-1] or None,
+                    "containers": containers,
                     "subnets": net.get('subnets', []), "security_groups": net.get('securityGroups', []), "public_ip": net.get('assignPublicIp') == 'ENABLED',
                     "target_groups": [x.get('targetGroupArn', '').split('/')[-2] for x in s.get('loadBalancers', []) if x.get('targetGroupArn')]}
             ecs.append(item)
@@ -130,7 +139,9 @@ def region_map(R, r, entry):
     lambdas = []
     for fn in L('lambda-functions', 'Functions'):
         vc = fn.get('VpcConfig') or {}
-        lambdas.append({"id": fn['FunctionName'], "runtime": fn.get('Runtime'), "role": fn.get('Role', '').split('/')[-1], "vpc": vc.get('VpcId') or None,
+        lambdas.append({"id": fn['FunctionName'], "runtime": fn.get('Runtime'), "handler": fn.get('Handler'),
+                        "role": fn.get('Role', '').split('/')[-1], "vpc": vc.get('VpcId') or None,
+                        "subnets": vc.get('SubnetIds', []), "security_groups": vc.get('SecurityGroupIds', []),
                         "env_names": sorted(((fn.get('Environment') or {}).get('Variables') or {}).keys())})
         for z in vc.get('SubnetIds', []):
             place(z, {"kind": "lambda", "id": fn['FunctionName']})
@@ -138,12 +149,19 @@ def region_map(R, r, entry):
             entry.append({"kind": "lambda function URL", "region": r, "name": fn['FunctionName'], "address": u.get('FunctionUrl'), "open_to_internet": [f"auth {u.get('AuthType')}"]})
     caches = [{"id": c.get('ReplicationGroupId'), "kind": "elasticache", "failover": c.get('AutomaticFailover'), "nodes": len(c.get('MemberClusters', []))} for c in L('elasticache-repl', 'ReplicationGroups')] + \
              [{"id": c.get('ServerlessCacheName'), "kind": "elasticache serverless", "engine": c.get('Engine'), "subnets": c.get('SubnetIds'), "security_groups": c.get('SecurityGroupIds')} for c in L('elasticache-serverless', 'ServerlessCaches')]
+    api_gateways = []
     for api in L('apigw-rest', 'items'):
         types = (api.get('endpointConfiguration') or {}).get('types', [])
+        api_gateways.append({"id": api['id'], "name": api.get('name'), "protocol": "REST", "endpoint_types": types})
         if 'PRIVATE' not in types:
             entry.append({"kind": "API Gateway (REST)", "region": r, "name": api.get('name'), "address": f"{api['id']}.execute-api.{r}.amazonaws.com", "open_to_internet": ["HTTPS; see authorizers"]})
     for api in L('apigwv2', 'Items'):
         routes = load(det / 'apigw' / f"v2-routes-{api['ApiId']}.json").get('Items', [])
+        ints = {i.get('IntegrationId'): i for i in load(det / 'apigw' / f"v2-integrations-{api['ApiId']}.json").get('Items', [])}
+        route_map = [{"route": x.get('RouteKey'), "auth": x.get('AuthorizationType', 'NONE'),
+                      "target": (ints.get((x.get('Target') or '').split('/')[-1], {}).get('IntegrationUri') or '')[-90:]} for x in routes]
+        api_gateways.append({"id": api['ApiId'], "name": api.get('Name'), "protocol": api.get('ProtocolType'),
+                             "endpoint": api.get('ApiEndpoint'), "routes": route_map})
         noauth = sum(1 for x in routes if x.get('AuthorizationType', 'NONE') == 'NONE')
         entry.append({"kind": f"API Gateway ({api.get('ProtocolType')})", "region": r, "name": api.get('Name'), "address": api.get('ApiEndpoint'),
                       "open_to_internet": [f"{len(routes)} routes, {noauth} with no gateway authorizer"]})
@@ -176,7 +194,7 @@ def region_map(R, r, entry):
         v['resources'] = sum(len(s['resources']) for s in v['subnets'])
     services = {f.stem: count(load(f)) for f in sorted(raw.glob('*.json')) if count(load(f))}
     return {"region": r, "services_in_use": services, "vpcs": list(vpcs.values()), "load_balancers": lbs, "load_balancer_targets": lb_targets,
-            "ecs_services": ecs, "lambda_functions": lambdas, "caches": caches, "allowed_flows": edges, "private_links": links,
+            "api_gateways": api_gateways, "ecs_services": ecs, "lambda_functions": lambdas, "caches": caches, "allowed_flows": edges, "private_links": links,
             "running_instances_by_az": azs,
             "security_groups": [{"id": g['GroupId'], "name": g.get('GroupName'), "vpc": g.get('VpcId'), "open_to_internet": world_ports([g['GroupId']])} for g in sgs.values()]}
 

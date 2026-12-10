@@ -76,10 +76,17 @@ def sub_map(R, sub, name, entry):
         if any(g(f, 'publicIPAddress') or g(f, 'publicIpAddress') for f in g(lb, 'frontendIPConfigurations') or g(lb, 'frontendIpConfigurations') or []):
             entry.append({"kind": "public load balancer", "subscription": name, "name": lb['name'], "address": "frontend public IP",
                           "open_to_internet": [f"{g(r, 'protocol')}/{g(r, 'frontendPort')}" for r in g(lb, 'loadBalancingRules') or []]})
+    apps = []
     for kind in ('webapps', 'functionapps'):
         for a in L(kind):
+            app_kind = "app service" if kind == 'webapps' else "function app"
+            apps.append({"kind": app_kind, "name": a['name'], "location": a.get('location'), "state": g(a, 'state'),
+                         "hostname": g(a, 'defaultHostName'), "https_only": g(a, 'httpsOnly'),
+                         "public_network": g(a, 'publicNetworkAccess'),
+                         "vnet_subnet": (g(a, 'virtualNetworkSubnetId') or '').split('/')[-1] or None,
+                         "identity": (a.get('identity') or {}).get('type')})
             if low(g(a, 'publicNetworkAccess')) != 'disabled':
-                entry.append({"kind": "app service" if kind == 'webapps' else "function app", "subscription": name, "name": a['name'], "address": g(a, 'defaultHostName'),
+                entry.append({"kind": app_kind, "subscription": name, "name": a['name'], "address": g(a, 'defaultHostName'),
                               "open_to_internet": ["HTTPS" + ('' if g(a, 'httpsOnly') else ' and HTTP'), f"state {g(a, 'state')}"]})
     for s in L('sql-servers'):
         fw = rows(load(det / 'sql' / f"firewall-{s['name']}.json"))
@@ -102,6 +109,7 @@ def sub_map(R, sub, name, entry):
     return {"subscription": name, "id": sub, "resource_groups": len(L('resource-groups')), "resource_types": dict(sorted(types.items(), key=lambda kv: -kv[1])),
             "locations": sorted({r.get('location') for r in L('resources') if r.get('location')}), "vnets": vnets, "private_links": links,
             "data_services": {k: v for k, v in data.items() if v},
+            "apps": apps,
             "compute": {"vms": len(vms), "web_apps": len(L('webapps')), "function_apps": len(L('functionapps')), "aks_clusters": len(L('aks')), "container_groups": len(L('containers'))},
             "access": {"role_assignments": len(ras), "owners": sorted({a.get('principalName') or a.get('principalId') for a in ras if a.get('roleDefinitionName') == 'Owner'})},
             "secure_score": [{"name": s.get('name'), "percentage": g(s, 'score.percentage') if g(s, 'score.percentage') is not None else g(s, 'percentage')} for s in L('defender-secure-scores')]}

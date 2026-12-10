@@ -1,6 +1,6 @@
 ---
 name: cloud-audit
-description: Read-only audit of AWS accounts and Azure tenants/subscriptions through the aws and az CLIs. Collects configuration evidence, maps what is deployed (services, networks, topology, how things connect), builds the public footprint (every public address, hostname, DNS record and domain an outsider can find or reach, with dangling-DNS and email-spoofing risks), runs security and provider best-practice checks, and produces a ranked review with the highest security risks first (no MFA on root or admins, ports open to the internet, public data, missing logging and detection) plus business-continuity gaps and fixes. Use this whenever the user asks to audit, review, assess, map, inventory or baseline a cloud account, subscription or tenant; asks "what is running in / exposed in / wrong with" an AWS or Azure environment; asks about the public footprint, external attack surface, internet exposure or what an attacker can see from outside; wants a cloud security posture, hardening or best-practice review; wants evidence for a 30/60/90-day plan, SOC 2 or continuity planning; or wants a previous cloud audit re-run or compared. Not for auditing application source code or for making changes to cloud resources.
+description: Read-only audit of AWS accounts and Azure tenants/subscriptions through the aws and az CLIs, spanning deployed application repositories to produce a layered service and network map. Collects configuration evidence, scans application repos (read-only, secret-safe) to correlate cloud services with their source code, maps boundaries and connections across four layers (network/trust boundaries, service-to-service flows, per-service functions/routes/handlers and their dependencies, and cloud-to-repo drift), builds the public footprint (every public address, hostname, DNS record and domain an outsider can find or reach, with dangling-DNS and email-spoofing risks), runs security and provider best-practice checks, and produces a ranked review with the highest security risks first (no MFA on root or admins, ports open to the internet, public data, missing logging and detection) plus business-continuity gaps and fixes. Use this whenever the user asks to audit, review, assess, map, inventory or baseline a cloud account, subscription or tenant; asks for a layered service and network map showing boundaries and connections of every service and function; asks "what is running in / exposed in / wrong with" an AWS or Azure environment; asks about the public footprint, external attack surface, internet exposure or what an attacker can see from outside; wants a cloud security posture, hardening or best-practice review; wants evidence for a 30/60/90-day plan, SOC 2 or continuity planning; or wants a previous cloud audit re-run or compared. Not for auditing standalone application source code for vulnerabilities or for making changes to cloud resources.
 ---
 
 # Cloud audit
@@ -15,7 +15,7 @@ These exist because the audit runs against production with real credentials.
 
 - **Read-only, and prove it.** Use only audit identities. For AWS that means a profile listed in the local config or named with the read-only suffix (`-ro` by default); the collector refuses others. For Azure, an `az login` session holding Reader and Security Reader (plus Global Reader in Entra ID). Before collecting, look at what the identity can do (step 1). If it holds write or admin rights, stop and tell the user rather than proceeding carefully: an audit that could have changed things is not an audit, and a mistyped command with admin rights is an outage.
 - **Collect through the scripts.** They only issue list/describe/show calls from a fixed manifest, refuse anything that returns data or secrets (secret values, object contents, keys, app settings, logs), and redact secret-looking values before writing. If you need a call the manifest lacks, add it to the manifest so it passes the same guard; do not run ad-hoc `aws` or `az` commands that the guard would refuse.
-- **Never read or print secrets.** Evidence records that a secret exists and where, never its value. If a value slips through redaction, do not repeat it anywhere; note the file path and tell the user it needs rotating.
+- **Never read or print secrets (cloud or repo).** Evidence records that a secret exists and where, never its value. When spanning application repositories, never read `.env` files with values, private keys (`*.pem`, `*.key`), `.tfstate`/`.tfvars`, or credential files, and never modify repos or run repo code. If a value slips through redaction, do not repeat it anywhere; note the file path and tell the user it needs rotating.
 - **Every claim points at evidence.** A finding names the file and the fact in it. If you could not see something (access denied, service not collected, provider not signed in), say so as a coverage gap. A gap is never reported as a pass.
 - **The report is sensitive.** It lists live weaknesses with hostnames and addresses. Keep it local or in a private artifact; do not post contents to chat channels or tickets unless the user asks.
 
@@ -27,7 +27,7 @@ Local config: account names, which is production, profile names and code locatio
 
 ### 1. Scope and access
 
-Settle which accounts and subscriptions are in scope and which is production (local config → `accounts`; ask only if it is not there). Then check the identity:
+Settle which accounts/subscriptions are in scope, which is production, and where the deployed application repositories live (`code_roots` and optional `repos` overrides in local config; ask only if missing — if some repos are not cloned locally, note them as mapping coverage gaps). Then check the identity:
 
 - AWS: `aws sts get-caller-identity --profile <p>`, then `aws iam list-attached-role-policies` and `list-role-policies` for the assumed role (or the user equivalents for an IAM user). Expect ReadOnlyAccess / SecurityAudit / ViewOnlyAccess, ideally with a deny on data reads.
 - Azure: `az account show`, then `az role assignment list --assignee <me> --all --include-inherited` (Azure RBAC) and `az rest --method get --url https://graph.microsoft.com/v1.0/me/transitiveMemberOf` (Entra ID directory roles, which RBAC alone does not show). Expect Reader and Security Reader (plus Global Reader in Entra ID) only. If `az account show` fails, the user has to run `az login` themselves; carry on with the other provider meanwhile.
@@ -45,21 +45,23 @@ python3 scripts/collect_azure.py --out <run-dir>                         # every
 
 Accounts are independent, so run them in parallel. Read `collect-log.json` afterwards: `problems` lists every call that failed or was denied. Decide for each whether it is an expected permission boundary or a hole in the audit, and carry the holes forward.
 
-### 3. Map
+### 3. Layered service and network map (cloud + application repos)
+
+First build the cloud topology for each run, then scan the deployed application repositories and correlate them with the cloud services:
 
 ```bash
 python3 scripts/map_aws.py <run-dir>      # or map_azure.py
+python3 scripts/scan_repos.py --runs <run-dir> [<run-dir> ...] --out <output_root>/repo-map-<date>.json
 ```
 
-`topology.json` is what configuration proves: services in use, networks and subnets (public or private by routing), what sits where, flows the security groups and integrations allow, private links, and every entry point from the internet with the ports open on it.
+`topology.json` is what cloud configuration proves: services in use, networks and subnets (public or private by routing), what sits where, IAM roles/identities, flows the security groups and integrations allow, private links, and every entry point from the internet with the ports open on it. `repo-map.json` adds what the cloud APIs cannot see: every repository's functions, HTTP routes, Lambda/Azure Function handlers, queue/event consumers, scheduled jobs, referenced env var names, outbound SDK/datastore/third-party calls, and how each deployed cloud service correlates to its source code (plus unmatched cloud services and unmatched repos).
 
-Then add what configuration cannot show, because a list of resources is not yet a map of the system:
+Then read `references/service-map.md` and inspect the cited source files in each matched repo to produce **`SERVICE-NETWORK-MAP.md`** (beside `REPORT.md`, or in the run directory for single-account runs) as a four-layer artifact:
 
-- **What each thing is.** Name the workloads (which services form the API, the voice path, the data pipeline) from names, tags, task definitions, DNS records and, where the local config lists `code_roots`, the repositories.
-- **How they connect.** Trace request paths from each entry point inward, and dependencies outward (databases, queues, caches, third-party endpoints, other accounts or clouds). Mark each connection as *proven* (load balancer target, event source mapping, peering, security-group reference) or *inferred* (from an environment variable name or code).
-- **Trust boundaries.** Where the internet meets the estate, where one account or tenant trusts another, where production and non-production touch.
-
-Write this up as `MAP.md` in the run directory; it becomes the first half of the report.
+- **Layer 0 — Trust & network boundaries:** Estate → Account/Subscription → VPC/VNet → Public/Private/Data subnets, routing (IGW, NAT, endpoints, peering, VPN/ExpressRoute), and security group/NSG boundaries.
+- **Layer 1 — Service-to-service & data flows:** Every deployed service in its boundary with upstream callers, downstream services, datastores, queues/topics, secrets, and third-party APIs. Mark every edge as *proven* (cloud config) or *inferred* (with `repo/file:line`).
+- **Layer 2 — Inside each service (functions, routes, handlers):** For every deployed service, zoom inside its network and IAM/identity boundary to show each function, route, consumer, or scheduled job, its trigger/auth, and the exact internal services, datastores, and external endpoints it connects to.
+- **Layer 3 — Cloud ↔ repo reconciliation:** Deployed services with no matching repo (shadow/hand-built risk), repos not found in the audited estate, and cross-layer boundary issues (over-privileged shared roles, unauthenticated routes, flat-tier SG mismatches, undocumented third-party egress) to carry into Step 6 (`review.json` → `added`).
 
 ### 4. Public footprint
 
@@ -106,17 +108,17 @@ python3 scripts/summarize.py <run-dir> [<run-dir> ...] --out <output_root>/combi
 
 This applies the review, ranks across every account given (severity, then production first, then identity → network → data → logging → continuity → hygiene) and reports what is new or resolved since the previous run. If it says critical or high findings are still unverified, go back to step 6; an unverified critical in the final report undermines everything else in it.
 
-### 8. Report
+### 8. Report and artifacts
 
-Follow `references/report.md` for the structure. Write `REPORT.md` beside the combined file (drawing the topology as a Mermaid diagram), then, when private artifact/publishing tools are available, publish it as a private page and give the user the link. Lead with the top risks and what to do this week; the full inventory is reference material and goes last.
+Follow `references/report.md` for `REPORT.md` and `references/service-map.md` for `SERVICE-NETWORK-MAP.md`. Write both beside the combined file (embedding Layer 0/1 diagrams in `REPORT.md` and linking to `SERVICE-NETWORK-MAP.md` for the full Layer 2 per-service function maps and Layer 3 cloud↔repo reconciliation). When private artifact/publishing tools are available, publish them as private pages and give the user the links. Lead `REPORT.md` with the top risks and what to do this week; the full inventory is reference material and goes last.
 
-Finish by telling the user, in a few lines: the three to five things that matter most, what could not be assessed, and where the files are.
+Finish by telling the user, in a few lines: the three to five things that matter most, what could not be assessed (including any deployed services whose repos were unavailable), and where the files (`REPORT.md`, `SERVICE-NETWORK-MAP.md`) are.
 
 ## When only part of this is wanted
 
 - "What's exposed to the internet?" or "what is our public footprint?" → steps 1-4, answer from `footprint.json` and `entry_points`, verify the worst ones.
 - "Re-run the audit" → new dated run directory; step 7 produces the diff. Lead the report with what changed.
-- "Just map it" → stop after step 3.
+- "Just map it" / "Build the service and network map" → steps 1-3, delivering `SERVICE-NETWORK-MAP.md`.
 - Evidence already collected (a run directory is given) → start at step 3.
 
 ## Files
@@ -124,10 +126,11 @@ Finish by telling the user, in a few lines: the three to five things that matter
 - `scripts/collect_*.py`, `scripts/manifests/*.txt`: collectors and the lists of calls they make. Add a service by adding a manifest line.
 - `scripts/check_*.py`: baseline checks; the catalog at the top of each holds the why and fix text.
 - `scripts/footprint.py`: public footprint across all runs, with an optional outside-in probe.
-- `scripts/map_*.py`, `scripts/summarize.py`, `scripts/scrub.py`, `scripts/common.py`.
+- `scripts/map_*.py`, `scripts/scan_repos.py`, `scripts/summarize.py`, `scripts/scrub.py`, `scripts/common.py`.
+- `references/service-map.md`: structure and Mermaid conventions for the four-layer `SERVICE-NETWORK-MAP.md` artifact. Read before step 3.
 - `references/severity.md`: how to rank. Read before step 6.
 - `references/aws-review.md`, `references/azure-review.md`: what to examine by hand, per provider. Read the one you need.
 - `references/report.md`: report structure.
-- `config.example.json`: shape of the local config (accounts, environments, profiles, code roots). The real one never lives in the skill.
+- `config.example.json`: shape of the local config (accounts, environments, profiles, code roots and optional repo-to-service mappings). The real one never lives in the skill.
 
-Known limits: the Azure collector and checks were written from the `az` output shapes and tested against a synthetic fixture, not yet a live tenant, so on first live use treat field-name misses as likely and fix them. Control IDs in `ref` fields are from memory; confirm before quoting to an auditor. Neither provider's checks cover Kubernetes workloads, application-level authorization, or anything inside a host.
+Known limits: the Azure collector and checks were written from the `az` output shapes and tested against a synthetic fixture, not yet a live tenant, so on first live use treat field-name misses as likely and fix them. Control IDs in `ref` fields are from memory; confirm before quoting to an auditor. Neither provider's checks cover Kubernetes in-cluster RBAC/NetworkPolicies or OS-level host hardening; function-level mapping in Layer 2 requires access to the deployed application repositories (services without repos are reported as unmapped gaps).

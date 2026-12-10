@@ -2,7 +2,7 @@
 
 One report per audit, covering every account and tenant in scope. The reader is the person accountable for the estate and, second, the engineers who will fix things. Both must be able to stop after the first page and still know what to do.
 
-Write it as `REPORT.md` next to the combined findings file, then publish as a private artifact page when the tools are available. Plain words: say "anyone on the internet can reach the database port" rather than "ingress 0.0.0.0/0 tcp/5432". Keep identifiers in evidence lines, not in headlines.
+Write `REPORT.md` and the companion layered map `SERVICE-NETWORK-MAP.md` (see `references/service-map.md`) next to the combined findings file, then publish as private artifact pages when the tools are available. Plain words: say "anyone on the internet can reach the database port" rather than "ingress 0.0.0.0/0 tcp/5432". Keep identifiers in evidence lines, not in headlines.
 
 ```markdown
 # Cloud audit: <organization>, <date>
@@ -32,12 +32,11 @@ The critical and high findings, ranked, at most about ten. Each one:
   recovery tests, infrastructure as code)
 Each item links to its finding. This section is what feeds a 90-day plan.
 
-## Map
+## Map (summary — full layered map in `SERVICE-NETWORK-MAP.md`)
 - Estate overview: organization / tenant, accounts or subscriptions, environments, regions in use
-- Per environment: a topology diagram (networks, subnets public/private, workloads placed in them,
-  entry points, links to other networks and clouds)
-- Workloads: for each, its request path from entry point to data, with dependencies; mark each
-  connection proven or inferred
+- Layer 0 (network & trust boundaries) and Layer 1 (service-to-service & data flows) Mermaid diagrams per environment
+- Workloads: request paths from entry point to data, with dependencies marked proven or inferred
+- Link to `SERVICE-NETWORK-MAP.md` for Layer 2 (per-service function/route/handler diagrams and connection tables) and Layer 3 (cloud ↔ repo reconciliation)
 - Entry points table: everything reachable from the internet, with open ports and purpose
 - Services in use, by account
 

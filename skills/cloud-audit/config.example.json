@@ -6,5 +6,8 @@
     "222222222222": {"name": "Dev",  "env": "nonprod", "provider": "aws", "profile": "acme-dev-ro"},
     "00000000-0000-0000-0000-000000000000": {"name": "Prod subscription", "env": "prod", "provider": "azure"}
   },
-  "code_roots": ["~/code/acme"]
+  "code_roots": ["~/code/acme"],
+  "repos": {
+    "orders-api": {"path": "~/code/acme/orders-api", "services": ["ecs:orders-api", "lambda:orders-webhook"]}
+  }
 }
