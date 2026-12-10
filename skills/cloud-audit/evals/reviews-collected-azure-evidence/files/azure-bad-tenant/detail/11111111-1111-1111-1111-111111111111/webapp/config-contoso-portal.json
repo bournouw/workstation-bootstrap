@@ -1,0 +1,5 @@
+{
+ "minTlsVersion": "1.0",
+ "ftpsState": "AllAllowed",
+ "remoteDebuggingEnabled": true
+}

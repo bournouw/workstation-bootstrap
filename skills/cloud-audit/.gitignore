@@ -1,0 +1,6 @@
+# local settings hold account ids and profile names: keep them out of the repo
+config.json
+__pycache__/
+*.pyc
+evals/results/
+*-workspace/

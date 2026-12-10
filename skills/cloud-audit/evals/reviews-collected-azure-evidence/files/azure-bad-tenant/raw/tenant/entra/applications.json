@@ -1,0 +1,20 @@
+{
+ "value": [
+  {
+   "displayName": "legacy-deploy",
+   "passwordCredentials": [
+    {
+     "endDateTime": "2099-12-31T00:00:00Z"
+    }
+   ]
+  },
+  {
+   "displayName": "old-integration",
+   "passwordCredentials": [
+    {
+     "endDateTime": "2025-01-01T00:00:00Z"
+    }
+   ]
+  }
+ ]
+}

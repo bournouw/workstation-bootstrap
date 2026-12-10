@@ -1,0 +1,9 @@
+[
+ {
+  "name": "contoso-portal",
+  "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-app/providers/Microsoft.Web/sites/contoso-portal",
+  "httpsOnly": false,
+  "defaultHostName": "contoso-portal.azurewebsites.net",
+  "state": "Running"
+ }
+]

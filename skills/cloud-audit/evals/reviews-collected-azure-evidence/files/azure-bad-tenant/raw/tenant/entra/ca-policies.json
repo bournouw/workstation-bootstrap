@@ -1,0 +1,44 @@
+{
+ "value": [
+  {
+   "displayName": "MFA for admins",
+   "state": "enabled",
+   "conditions": {
+    "users": {
+     "includeUsers": [],
+     "includeRoles": [
+      "62e90394"
+     ]
+    },
+    "clientAppTypes": [
+     "all"
+    ]
+   },
+   "grantControls": {
+    "builtInControls": [
+     "mfa"
+    ]
+   }
+  },
+  {
+   "displayName": "Block legacy (report only)",
+   "state": "enabledForReportingButNotEnforced",
+   "conditions": {
+    "users": {
+     "includeUsers": [
+      "All"
+     ]
+    },
+    "clientAppTypes": [
+     "exchangeActiveSync",
+     "other"
+    ]
+   },
+   "grantControls": {
+    "builtInControls": [
+     "block"
+    ]
+   }
+  }
+ ]
+}

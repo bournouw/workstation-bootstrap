@@ -1,0 +1,19 @@
+# Run in EVERY enabled region. Finds where resources live and whether the
+# per-region security services are on. Keep this list short: it runs ~17 times.
+ec2-instances|ec2 describe-instances
+ec2-vpcs|ec2 describe-vpcs
+ec2-sgs|ec2 describe-security-groups
+ec2-enis|ec2 describe-network-interfaces
+ec2-eips|ec2 describe-addresses
+ec2-ebs-default-encryption|ec2 get-ebs-encryption-by-default
+elbv2-lbs|elbv2 describe-load-balancers
+lambda-functions|lambda list-functions
+rds-instances|rds describe-db-instances
+ecs-clusters|ecs list-clusters
+dynamodb-tables|dynamodb list-tables
+cloudtrail-trails|cloudtrail describe-trails
+guardduty-detectors|guardduty list-detectors
+securityhub|securityhub describe-hub
+config-recorders|configservice describe-configuration-recorders
+config-recorder-status|configservice describe-configuration-recorder-status
+access-analyzers|accessanalyzer list-analyzers

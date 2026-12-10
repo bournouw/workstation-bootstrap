@@ -1,0 +1,16 @@
+{
+ "value": [
+  {
+   "name": "VirtualMachines",
+   "pricingTier": "Free"
+  },
+  {
+   "name": "StorageAccounts",
+   "pricingTier": "Free"
+  },
+  {
+   "name": "KeyVaults",
+   "pricingTier": "Standard"
+  }
+ ]
+}

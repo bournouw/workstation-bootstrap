@@ -1,0 +1,22 @@
+# name|aws arguments.  Account-wide calls, run once (pinned to us-east-1).
+caller|sts get-caller-identity
+iam-summary|iam get-account-summary
+iam-password-policy|iam get-account-password-policy
+iam-auth-details|iam get-account-authorization-details
+iam-aliases|iam list-account-aliases
+iam-virtual-mfa|iam list-virtual-mfa-devices
+iam-saml|iam list-saml-providers
+iam-oidc|iam list-open-id-connect-providers
+iam-server-certs|iam list-server-certificates
+org|organizations describe-organization
+org-accounts|organizations list-accounts
+org-scps|organizations list-policies --filter SERVICE_CONTROL_POLICY
+org-roots|organizations list-roots
+account-contact-security|account get-alternate-contact --alternate-contact-type SECURITY
+s3-buckets|s3api list-buckets
+cloudfront|cloudfront list-distributions
+cloudfront-oac|cloudfront list-origin-access-controls
+route53-zones|route53 list-hosted-zones
+waf-cloudfront|wafv2 list-web-acls --scope CLOUDFRONT
+sso-instances|sso-admin list-instances
+domains|route53domains list-domains
