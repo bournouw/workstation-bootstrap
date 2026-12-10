@@ -1,0 +1,23 @@
+[
+ {
+  "name": "a1",
+  "displayName": "Machines should have vulnerability findings resolved",
+  "status": {
+   "code": "Unhealthy"
+  },
+  "resourceDetails": {
+   "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-app/providers/Microsoft.Compute/virtualMachines/vm-web",
+   "source": "Azure"
+  }
+ },
+ {
+  "name": "a2",
+  "displayName": "Healthy thing",
+  "status": {
+   "code": "Healthy"
+  },
+  "resourceDetails": {
+   "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-app/providers/Microsoft.Compute/virtualMachines/vm-web"
+  }
+ }
+]

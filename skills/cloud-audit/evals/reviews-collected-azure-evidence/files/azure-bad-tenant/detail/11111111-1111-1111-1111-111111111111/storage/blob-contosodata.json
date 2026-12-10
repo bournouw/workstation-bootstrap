@@ -1,0 +1,6 @@
+{
+ "deleteRetentionPolicy": {
+  "enabled": false
+ },
+ "isVersioningEnabled": false
+}

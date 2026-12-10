@@ -1,0 +1,54 @@
+[
+ {
+  "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-app/providers/Microsoft.Network/networkSecurityGroups/nsg-web",
+  "name": "nsg-web",
+  "networkInterfaces": [
+   {
+    "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-app/providers/Microsoft.Network/networkInterfaces/vm-web-nic"
+   }
+  ],
+  "subnets": [],
+  "securityRules": [
+   {
+    "name": "allow-rdp",
+    "direction": "Inbound",
+    "access": "Allow",
+    "protocol": "Tcp",
+    "sourceAddressPrefix": "*",
+    "destinationPortRange": "3389"
+   },
+   {
+    "name": "allow-https",
+    "direction": "Inbound",
+    "access": "Allow",
+    "protocol": "Tcp",
+    "sourceAddressPrefix": "Internet",
+    "destinationPortRange": "443"
+   },
+   {
+    "name": "allow-ssh-office",
+    "direction": "Inbound",
+    "access": "Allow",
+    "protocol": "Tcp",
+    "sourceAddressPrefix": "198.51.100.0/24",
+    "destinationPortRange": "22"
+   }
+  ]
+ },
+ {
+  "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-app/providers/Microsoft.Network/networkSecurityGroups/nsg-web-unused",
+  "name": "nsg-unused",
+  "networkInterfaces": [],
+  "subnets": [],
+  "securityRules": [
+   {
+    "name": "any",
+    "direction": "Inbound",
+    "access": "Allow",
+    "protocol": "*",
+    "sourceAddressPrefix": "*",
+    "destinationPortRange": "*"
+   }
+  ]
+ }
+]

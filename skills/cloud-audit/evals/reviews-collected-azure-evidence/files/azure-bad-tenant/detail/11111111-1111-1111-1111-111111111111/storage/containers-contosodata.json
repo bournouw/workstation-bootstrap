@@ -1,0 +1,10 @@
+[
+ {
+  "name": "exports",
+  "publicAccess": "Blob"
+ },
+ {
+  "name": "private",
+  "publicAccess": "None"
+ }
+]

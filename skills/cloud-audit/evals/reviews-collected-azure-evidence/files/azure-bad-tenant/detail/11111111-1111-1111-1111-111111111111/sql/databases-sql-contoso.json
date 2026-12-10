@@ -1,0 +1,9 @@
+[
+ {
+  "name": "master"
+ },
+ {
+  "name": "orders",
+  "zoneRedundant": false
+ }
+]

@@ -1,0 +1,11 @@
+[
+ {
+  "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-app/providers/Microsoft.Compute/virtualMachines/vm-web",
+  "name": "vm-web",
+  "powerState": "VM running",
+  "zones": null,
+  "hardwareProfile": {
+   "vmSize": "Standard_D2s_v5"
+  }
+ }
+]

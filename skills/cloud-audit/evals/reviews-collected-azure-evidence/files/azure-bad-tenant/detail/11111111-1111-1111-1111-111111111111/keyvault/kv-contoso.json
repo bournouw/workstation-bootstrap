@@ -1,0 +1,12 @@
+{
+ "name": "kv-contoso",
+ "properties": {
+  "enablePurgeProtection": null,
+  "enableRbacAuthorization": false,
+  "accessPolicies": [
+   {},
+   {}
+  ],
+  "publicNetworkAccess": "Enabled"
+ }
+}

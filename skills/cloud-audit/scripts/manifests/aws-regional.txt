@@ -1,0 +1,70 @@
+# Run only in regions the baseline found in use (or those passed with --regions).
+ec2-subnets|ec2 describe-subnets
+ec2-route-tables|ec2 describe-route-tables
+ec2-igws|ec2 describe-internet-gateways
+ec2-natgws|ec2 describe-nat-gateways
+ec2-nacls|ec2 describe-network-acls
+ec2-vpc-endpoints|ec2 describe-vpc-endpoints
+ec2-peering|ec2 describe-vpc-peering-connections
+ec2-tgw|ec2 describe-transit-gateways
+ec2-tgw-attachments|ec2 describe-transit-gateway-attachments
+ec2-vpn|ec2 describe-vpn-connections
+ec2-volumes|ec2 describe-volumes
+ec2-snapshots|ec2 describe-snapshots --owner-ids self
+ec2-amis|ec2 describe-images --owners self
+ec2-flowlogs|ec2 describe-flow-logs
+ec2-snapshot-bpa|ec2 get-snapshot-block-public-access-state
+ec2-launch-templates|ec2 describe-launch-templates
+asg|autoscaling describe-auto-scaling-groups
+elbv2-tgs|elbv2 describe-target-groups
+elb-classic|elb describe-load-balancers
+ecr-repos|ecr describe-repositories
+eks-clusters|eks list-clusters
+lambda-esm|lambda list-event-source-mappings
+apigw-rest|apigateway get-rest-apis
+apigw-domains|apigateway get-domain-names
+apigwv2|apigatewayv2 get-apis
+rds-clusters|rds describe-db-clusters
+rds-snapshots|rds describe-db-snapshots --snapshot-type manual
+rds-subnet-groups|rds describe-db-subnet-groups
+elasticache-clusters|elasticache describe-cache-clusters --show-cache-node-info
+elasticache-repl|elasticache describe-replication-groups
+elasticache-serverless|elasticache describe-serverless-caches
+opensearch-domains|opensearch list-domain-names
+redshift|redshift describe-clusters
+sqs-queues|sqs list-queues
+sns-topics|sns list-topics
+sns-subscriptions|sns list-subscriptions
+events-buses|events list-event-buses
+events-rules|events list-rules
+sfn|stepfunctions list-state-machines
+kinesis|kinesis list-streams
+firehose|firehose list-delivery-streams
+msk|kafka list-clusters-v2
+mq|mq list-brokers
+kms-keys|kms list-keys
+kms-aliases|kms list-aliases
+secrets|secretsmanager list-secrets
+ssm-parameters|ssm describe-parameters
+ssm-managed-instances|ssm describe-instance-information
+acm|acm list-certificates
+waf-regional|wafv2 list-web-acls --scope REGIONAL
+cw-alarms|cloudwatch describe-alarms
+log-groups|logs describe-log-groups
+backup-plans|backup list-backup-plans
+backup-vaults|backup list-backup-vaults
+backup-protected|backup list-protected-resources
+inspector|inspector2 batch-get-account-status
+macie|macie2 get-macie-session
+efs|efs describe-file-systems
+cognito-pools|cognito-idp list-user-pools --max-results 60
+ses-identities|sesv2 list-email-identities
+transfer|transfer list-servers
+dx|directconnect describe-connections
+r53resolver|route53resolver list-resolver-endpoints
+network-firewall|network-firewall list-firewalls
+cfn-stacks|cloudformation list-stacks --stack-status-filter CREATE_COMPLETE UPDATE_COMPLETE UPDATE_ROLLBACK_COMPLETE
+apprunner|apprunner list-services
+amplify|amplify list-apps
+beanstalk|elasticbeanstalk describe-environments
+ec2-instance-connect-endpoints|ec2 describe-instance-connect-endpoints

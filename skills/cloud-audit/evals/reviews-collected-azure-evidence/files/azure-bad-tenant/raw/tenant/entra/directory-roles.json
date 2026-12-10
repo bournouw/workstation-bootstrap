@@ -1,0 +1,41 @@
+{
+ "value": [
+  {
+   "displayName": "Global Administrator",
+   "members": [
+    {
+     "@odata.type": "#microsoft.graph.user",
+     "userPrincipalName": "admin0@contoso.com"
+    },
+    {
+     "@odata.type": "#microsoft.graph.user",
+     "userPrincipalName": "admin1@contoso.com"
+    },
+    {
+     "@odata.type": "#microsoft.graph.user",
+     "userPrincipalName": "admin2@contoso.com"
+    },
+    {
+     "@odata.type": "#microsoft.graph.user",
+     "userPrincipalName": "admin3@contoso.com"
+    },
+    {
+     "@odata.type": "#microsoft.graph.user",
+     "userPrincipalName": "admin4@contoso.com"
+    },
+    {
+     "@odata.type": "#microsoft.graph.user",
+     "userPrincipalName": "admin5@contoso.com"
+    },
+    {
+     "@odata.type": "#microsoft.graph.user",
+     "userPrincipalName": "admin6@contoso.com"
+    },
+    {
+     "@odata.type": "#microsoft.graph.user",
+     "userPrincipalName": "vendor_partner.com#EXT#@contoso.onmicrosoft.com"
+    }
+   ]
+  }
+ ]
+}

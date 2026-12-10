@@ -1,0 +1,88 @@
+{
+ "value": [
+  {
+   "userPrincipalName": "admin3@contoso.com",
+   "isAdmin": true,
+   "isMfaRegistered": false,
+   "userType": "member"
+  },
+  {
+   "userPrincipalName": "admin1@contoso.com",
+   "isAdmin": true,
+   "isMfaRegistered": true,
+   "userType": "member"
+  },
+  {
+   "userPrincipalName": "user0@contoso.com",
+   "isAdmin": false,
+   "isMfaRegistered": true,
+   "userType": "member"
+  },
+  {
+   "userPrincipalName": "user1@contoso.com",
+   "isAdmin": false,
+   "isMfaRegistered": false,
+   "userType": "member"
+  },
+  {
+   "userPrincipalName": "user2@contoso.com",
+   "isAdmin": false,
+   "isMfaRegistered": false,
+   "userType": "member"
+  },
+  {
+   "userPrincipalName": "user3@contoso.com",
+   "isAdmin": false,
+   "isMfaRegistered": true,
+   "userType": "member"
+  },
+  {
+   "userPrincipalName": "user4@contoso.com",
+   "isAdmin": false,
+   "isMfaRegistered": false,
+   "userType": "member"
+  },
+  {
+   "userPrincipalName": "user5@contoso.com",
+   "isAdmin": false,
+   "isMfaRegistered": false,
+   "userType": "member"
+  },
+  {
+   "userPrincipalName": "user6@contoso.com",
+   "isAdmin": false,
+   "isMfaRegistered": true,
+   "userType": "member"
+  },
+  {
+   "userPrincipalName": "user7@contoso.com",
+   "isAdmin": false,
+   "isMfaRegistered": false,
+   "userType": "member"
+  },
+  {
+   "userPrincipalName": "user8@contoso.com",
+   "isAdmin": false,
+   "isMfaRegistered": false,
+   "userType": "member"
+  },
+  {
+   "userPrincipalName": "user9@contoso.com",
+   "isAdmin": false,
+   "isMfaRegistered": true,
+   "userType": "member"
+  },
+  {
+   "userPrincipalName": "user10@contoso.com",
+   "isAdmin": false,
+   "isMfaRegistered": false,
+   "userType": "member"
+  },
+  {
+   "userPrincipalName": "user11@contoso.com",
+   "isAdmin": false,
+   "isMfaRegistered": false,
+   "userType": "member"
+  }
+ ]
+}

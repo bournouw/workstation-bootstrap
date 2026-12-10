@@ -1,0 +1,55 @@
+# name|az arguments.  Run once per enabled subscription (--subscription is appended).
+# Only list/show/summarize commands belong here. Nothing that returns keys,
+# secrets, connection strings or app settings: the collector refuses those.
+resources|resource list
+resource-groups|group list
+role-assignments|role assignment list --all
+role-definitions-custom|role definition list --custom-role-only true
+locks|lock list
+policy-assignments|policy assignment list
+policy-summary|policy state summarize
+diag-subscription|monitor diagnostic-settings subscription list
+activity-alerts|monitor activity-log alert list
+log-workspaces|monitor log-analytics workspace list
+defender-pricing|security pricing list
+defender-contacts|security contact list
+defender-assessments|security assessment list
+defender-assessment-metadata|security assessment-metadata list
+defender-secure-scores|security secure-scores list
+vms|vm list --show-details
+vmss|vmss list
+disks|disk list
+snapshots|snapshot list
+vnets|network vnet list
+nsgs|network nsg list
+nics|network nic list
+public-ips|network public-ip list
+route-tables|network route-table list
+lbs|network lb list
+app-gateways|network application-gateway list
+private-endpoints|network private-endpoint list
+network-watchers|network watcher list
+dns-zones|network dns zone list
+private-dns-zones|network private-dns zone list
+storage-accounts|storage account list
+keyvaults|keyvault list
+sql-servers|sql server list
+sql-mi|sql mi list
+postgres-flex|postgres flexible-server list
+mysql-flex|mysql flexible-server list
+cosmos|cosmosdb list
+redis|redis list
+webapps|webapp list
+functionapps|functionapp list
+app-plans|appservice plan list
+aks|aks list
+acr|acr list
+containers|container list
+servicebus|servicebus namespace list
+eventhubs|eventhubs namespace list
+backup-vaults|backup vault list
+front-door|afd profile list
+cdn|cdn profile list
+apim|apim list
+managed-identities|identity list
+traffic-manager|network traffic-manager profile list

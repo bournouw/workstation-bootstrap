@@ -1,0 +1,10 @@
+{
+  "output_root": "~/cloud-audit",
+  "aws_profile_suffix": "-ro",
+  "accounts": {
+    "111111111111": {"name": "Prod", "env": "prod",    "provider": "aws", "profile": "acme-prod-ro"},
+    "222222222222": {"name": "Dev",  "env": "nonprod", "provider": "aws", "profile": "acme-dev-ro"},
+    "00000000-0000-0000-0000-000000000000": {"name": "Prod subscription", "env": "prod", "provider": "azure"}
+  },
+  "code_roots": ["~/code/acme"]
+}

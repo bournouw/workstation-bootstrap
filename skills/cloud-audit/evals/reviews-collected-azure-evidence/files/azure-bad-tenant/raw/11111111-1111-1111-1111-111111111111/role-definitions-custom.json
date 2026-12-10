@@ -1,0 +1,13 @@
+[
+ {
+  "roleName": "Ops Everything",
+  "permissions": [
+   {
+    "actions": [
+     "*"
+    ],
+    "notActions": []
+   }
+  ]
+ }
+]

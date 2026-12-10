@@ -1,0 +1,10 @@
+[
+ {
+  "name": "sql-contoso",
+  "resourceGroup": "rg-app",
+  "id": "/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-app/providers/Microsoft.Sql/servers/sql-contoso",
+  "publicNetworkAccess": "Enabled",
+  "minimalTlsVersion": "1.0",
+  "fullyQualifiedDomainName": "sql-contoso.database.windows.net"
+ }
+]
